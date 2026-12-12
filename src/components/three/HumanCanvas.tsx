@@ -90,7 +90,7 @@ export function HumanCanvas({
             dpr={[1, 2]}
             camera={{ position: [0, 0.1, 3.2], fov: 38 }}
             gl={{ antialias: true, powerPreference: "high-performance" }}
-            className="h-full w-full touch-none"
+            style={{ width: "100%", height: "100%", touchAction: "none" }}
           >
             <ambientLight intensity={0.45} />
             <directionalLight position={[3, 4, 4]} intensity={1.15} color="#ffffff" />
@@ -104,12 +104,17 @@ export function HumanCanvas({
 
             <OrbitControls
               makeDefault
+              enableRotate={true}
               enablePan={false}
               enableZoom={true}
               enableDamping={true}
               dampingFactor={0.06}
+              rotateSpeed={0.85}
+              zoomSpeed={0.9}
               minDistance={1.6}
               maxDistance={5.2}
+              minAzimuthAngle={-Infinity}
+              maxAzimuthAngle={Infinity}
               minPolarAngle={Math.PI * 0.15}
               maxPolarAngle={Math.PI * 0.85}
             />
