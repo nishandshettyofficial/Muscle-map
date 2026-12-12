@@ -1,26 +1,35 @@
+"use client";
+
+import dynamic from "next/dynamic";
+
+const HumanCanvas = dynamic(
+  () => import("@/components/three/HumanCanvas").then((mod) => mod.HumanCanvas),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="flex h-full w-full items-center justify-center">
+        <div className="flex flex-col items-center gap-2.5">
+          <div className="h-5 w-5 animate-spin rounded-full border-2 border-zinc-700 border-t-emerald-500" />
+          <p className="text-[11px] font-medium uppercase tracking-[0.14em] text-zinc-500">
+            Initializing Viewport
+          </p>
+        </div>
+      </div>
+    ),
+  }
+);
+
 export function CenterViewport() {
   return (
     <section
       aria-label="3D anatomical viewport"
-      className="relative flex-1 min-h-[420px] lg:min-h-0 bg-[#09090b] flex items-center justify-center overflow-hidden"
+      className="relative flex-1 min-h-[460px] lg:min-h-0 bg-[#09090b] overflow-hidden"
     >
-      {/* Subtle architectural crosshair & framing */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-6 sm:inset-10 border border-zinc-800/40"
+        className="pointer-events-none absolute inset-4 sm:inset-6 border border-zinc-800/40"
       />
-
-      <div className="relative z-10 flex flex-col items-center text-center px-6">
-        <div className="h-10 w-10 rounded-full border border-zinc-800 flex items-center justify-center mb-4">
-          <div className="h-1.5 w-1.5 rounded-full bg-emerald-500/80" />
-        </div>
-        <p className="text-xs font-semibold uppercase tracking-[0.16em] text-zinc-300">
-          3D Anatomical Viewport
-        </p>
-        <p className="mt-1.5 text-xs text-zinc-500 max-w-xs">
-          Interactive 3D human silhouette will be mounted here.
-        </p>
-      </div>
+      <HumanCanvas />
     </section>
   );
 }
