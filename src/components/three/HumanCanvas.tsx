@@ -47,12 +47,16 @@ class ModelErrorBoundary extends Component<
 
 interface HumanCanvasProps {
   selectedMuscleId: string | null;
+  hoveredMuscleId: string | null;
   onSelectMuscle: (muscleId: string | null) => void;
+  onHoverMuscle: (muscleId: string | null) => void;
 }
 
 export function HumanCanvas({
   selectedMuscleId,
+  hoveredMuscleId,
   onSelectMuscle,
+  onHoverMuscle,
 }: HumanCanvasProps) {
   const [hasError, setHasError] = useState(false);
 
@@ -99,7 +103,9 @@ export function HumanCanvas({
 
             <HumanModel
               selectedMuscleId={selectedMuscleId}
+              hoveredMuscleId={hoveredMuscleId}
               onSelectMuscle={onSelectMuscle}
+              onHoverMuscle={onHoverMuscle}
             />
 
             <OrbitControls

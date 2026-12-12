@@ -8,16 +8,21 @@ import { classifyMuscleRegion } from "@/lib/muscleRegions";
 
 const MODEL_PATH = "/models/human-body.glb";
 const BASE_COLOR = new THREE.Color("#8e949e");
-const HIGHLIGHT_COLOR = new THREE.Color("#10b981");
+const HOVER_COLOR = new THREE.Color("#6ee7b7");
+const SELECTED_COLOR = new THREE.Color("#10b981");
 
 interface HumanModelProps {
   selectedMuscleId: string | null;
+  hoveredMuscleId: string | null;
   onSelectMuscle: (muscleId: string | null) => void;
+  onHoverMuscle: (muscleId: string | null) => void;
 }
 
 export function HumanModel({
   selectedMuscleId,
+  hoveredMuscleId,
   onSelectMuscle,
+  onHoverMuscle,
 }: HumanModelProps) {
   const { scene } = useGLTF(MODEL_PATH);
   const meshRef = useRef<THREE.Mesh | null>(null);
@@ -60,8 +65,10 @@ export function HumanModel({
         const minY = bounds.min.y;
         const maxY = bounds.max.y;
         const spanY = maxY - minY || 1;
-        const halfX = Math.max(Math.abs(bounds.min.x), Math.abs(bounds.max.x)) || 1;
-        const halfZ = Math.max(Math.abs(bounds.min.z), Math.abs(bounds.max.z)) || 1;
+        const halfX =
+          Math.max(Math.abs(bounds.min.x), Math.abs(bounds.max.x)) || 1;
+        const halfZ =
+          Math.max(Math.abs(bounds.min.z), Math.abs(bounds.max.z)) || 1;
 
         for (let i = 0; i < pos.count; i++) {
           const x = pos.getX(i);
@@ -73,8 +80,12 @@ export function HumanModel({
           const nz = z / halfZ;
 
           const region = classifyMuscleRegion(nx, ny, nz);
-          const isSelected = selectedMuscleId !== null && region === selectedMuscleId;
-          const c = isSelected ? HIGHLIGHT_COLOR : BASE_COLOR;
+          let c = BASE_COLOR;
+          if (selectedMuscleId !== null && region === selectedMuscleId) {
+            c = SELECTED_COLOR;
+          } else if (hoveredMuscleId !== null && region === hoveredMuscleId) {
+            c = HOVER_COLOR;
+          }
 
           colors[i * 3] = c.r;
           colors[i * 3 + 1] = c.g;
@@ -88,7 +99,7 @@ export function HumanModel({
         mesh.geometry.attributes.color.needsUpdate = true;
       }
     });
-  }, [scene, matteMaterial, bounds, selectedMuscleId]);
+  }, [scene, matteMaterial, bounds, selectedMuscleId, hoveredMuscleId]);
 
   useEffect(() => {
     return () => {
@@ -96,27 +107,46 @@ export function HumanModel({
     };
   }, [matteMaterial]);
 
-  const handleClick = (event: ThreeEvent<MouseEvent>) => {
-    // Ignore drag-rotations
-    if (event.delta > 5) return;
-    event.stopPropagation();
-
+  const getRegionFromPoint = (worldPoint: THREE.Vector3): string | null => {
     const mesh = meshRef.current;
-    if (!mesh) return;
+    if (!mesh) return null;
 
-    const localPt = mesh.worldToLocal(event.point.clone());
+    const localPt = mesh.worldToLocal(worldPoint.clone());
     const spanY = bounds.max.y - bounds.min.y || 1;
-    const halfX = Math.max(Math.abs(bounds.min.x), Math.abs(bounds.max.x)) || 1;
-    const halfZ = Math.max(Math.abs(bounds.min.z), Math.abs(bounds.max.z)) || 1;
+    const halfX =
+      Math.max(Math.abs(bounds.min.x), Math.abs(bounds.max.x)) || 1;
+    const halfZ =
+      Math.max(Math.abs(bounds.min.z), Math.abs(bounds.max.z)) || 1;
 
     const nx = localPt.x / halfX;
     const ny = (localPt.y - bounds.min.y) / spanY;
     const nz = localPt.z / halfZ;
 
-    const region = classifyMuscleRegion(nx, ny, nz);
+    return classifyMuscleRegion(nx, ny, nz);
+  };
+
+  const handleClick = (event: ThreeEvent<MouseEvent>) => {
+    if (event.delta > 5) return;
+    event.stopPropagation();
+
+    const region = getRegionFromPoint(event.point);
     if (region) {
       onSelectMuscle(region === selectedMuscleId ? null : region);
     }
+  };
+
+  const handlePointerMove = (event: ThreeEvent<PointerEvent>) => {
+    event.stopPropagation();
+    const region = getRegionFromPoint(event.point);
+    document.body.style.cursor = region ? "pointer" : "auto";
+    if (region !== hoveredMuscleId) {
+      onHoverMuscle(region);
+    }
+  };
+
+  const handlePointerOut = () => {
+    document.body.style.cursor = "auto";
+    onHoverMuscle(null);
   };
 
   return (
@@ -125,12 +155,8 @@ export function HumanModel({
         object={scene}
         scale={normalizedScale}
         onClick={handleClick}
-        onPointerOver={() => {
-          document.body.style.cursor = "pointer";
-        }}
-        onPointerOut={() => {
-          document.body.style.cursor = "auto";
-        }}
+        onPointerMove={handlePointerMove}
+        onPointerOut={handlePointerOut}
       />
     </Center>
   );

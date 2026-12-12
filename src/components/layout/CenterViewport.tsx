@@ -1,6 +1,8 @@
 "use client";
 
+import { useState } from "react";
 import dynamic from "next/dynamic";
+import { MUSCLE_GROUPS } from "@/data/muscles";
 
 const HumanCanvas = dynamic(
   () => import("@/components/three/HumanCanvas").then((mod) => mod.HumanCanvas),
@@ -28,6 +30,12 @@ export function CenterViewport({
   selectedMuscleId,
   onSelectMuscle,
 }: CenterViewportProps) {
+  const [hoveredMuscleId, setHoveredMuscleId] = useState<string | null>(null);
+
+  const hoveredMuscle = hoveredMuscleId
+    ? MUSCLE_GROUPS.find((m) => m.id === hoveredMuscleId) ?? null
+    : null;
+
   return (
     <section
       aria-label="3D anatomical viewport"
@@ -37,9 +45,20 @@ export function CenterViewport({
         aria-hidden="true"
         className="pointer-events-none absolute inset-4 sm:inset-6 border border-zinc-800/40"
       />
+
+      {hoveredMuscle && (
+        <div className="pointer-events-none absolute top-7 left-1/2 -translate-x-1/2 z-20 rounded-md border border-emerald-500/70 bg-[#09090b]/90 px-3.5 py-1.5 backdrop-blur-sm">
+          <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-emerald-400">
+            {hoveredMuscle.name}
+          </p>
+        </div>
+      )}
+
       <HumanCanvas
         selectedMuscleId={selectedMuscleId}
+        hoveredMuscleId={hoveredMuscleId}
         onSelectMuscle={onSelectMuscle}
+        onHoverMuscle={setHoveredMuscleId}
       />
     </section>
   );
