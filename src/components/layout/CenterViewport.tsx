@@ -19,7 +19,15 @@ const HumanCanvas = dynamic(
   }
 );
 
-export function CenterViewport() {
+interface CenterViewportProps {
+  selectedMuscleId: string | null;
+  onSelectMuscle: (muscleId: string | null) => void;
+}
+
+export function CenterViewport({
+  selectedMuscleId,
+  onSelectMuscle,
+}: CenterViewportProps) {
   return (
     <section
       aria-label="3D anatomical viewport"
@@ -29,7 +37,10 @@ export function CenterViewport() {
         aria-hidden="true"
         className="pointer-events-none absolute inset-4 sm:inset-6 border border-zinc-800/40"
       />
-      <HumanCanvas />
+      <HumanCanvas
+        selectedMuscleId={selectedMuscleId}
+        onSelectMuscle={onSelectMuscle}
+      />
     </section>
   );
 }

@@ -4,4 +4,6 @@ export interface MuscleGroup {
   id: string;
   name: string;
   region: MuscleRegion;
+  description: string;
+  exercises: string[];
 }

@@ -45,7 +45,15 @@ class ModelErrorBoundary extends Component<
   }
 }
 
-export function HumanCanvas() {
+interface HumanCanvasProps {
+  selectedMuscleId: string | null;
+  onSelectMuscle: (muscleId: string | null) => void;
+}
+
+export function HumanCanvas({
+  selectedMuscleId,
+  onSelectMuscle,
+}: HumanCanvasProps) {
   const [hasError, setHasError] = useState(false);
 
   if (hasError) {
@@ -89,7 +97,10 @@ export function HumanCanvas() {
             <directionalLight position={[-3.5, 2, -3]} intensity={0.85} color="#cbd5e1" />
             <directionalLight position={[-2, -1, 3]} intensity={0.35} color="#e2e8f0" />
 
-            <HumanModel />
+            <HumanModel
+              selectedMuscleId={selectedMuscleId}
+              onSelectMuscle={onSelectMuscle}
+            />
 
             <OrbitControls
               makeDefault
