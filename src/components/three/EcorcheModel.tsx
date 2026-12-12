@@ -6,32 +6,33 @@ import { ThreeEvent } from "@react-three/fiber";
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.js";
+import {
+  findSubdivisionById,
+  findSubdivisionByMeshName,
+} from "@/data/anatomyManifest";
 
 const ECORCHE_PATH = "/models/ecorche.meshopt.glb";
-
-export type EcorchePreviewMode = "original" | "grey-red";
 
 export interface EcorcheMeshInfo {
   name: string;
   layer?: string;
   side?: string;
   fma?: string;
+  subdivisionId?: string;
 }
 
 interface EcorcheModelProps {
-  previewMode: EcorchePreviewMode;
+  selectedSubdivisionId: string | null;
   showSkeleton: boolean;
-  selectedMeshName: string | null;
-  onSelectMesh: (info: EcorcheMeshInfo | null) => void;
+  onSelectSubdivision: (subdivisionId: string | null) => void;
   onHoverMesh: (info: EcorcheMeshInfo | null) => void;
   onLoadComplete?: (stats: { meshCount: number; muscleCount: number }) => void;
 }
 
 export function EcorcheModel({
-  previewMode,
+  selectedSubdivisionId,
   showSkeleton,
-  selectedMeshName,
-  onSelectMesh,
+  onSelectSubdivision,
   onHoverMesh,
   onLoadComplete,
 }: EcorcheModelProps) {
@@ -113,8 +114,13 @@ export function EcorcheModel({
     };
   }, [onLoadComplete]);
 
+  // Neutral grey by default; reveal ONLY the selected subdivision's natural reddish tissue vertex colors
   useEffect(() => {
     if (!scene) return;
+    const activeSub = findSubdivisionById(selectedSubdivisionId);
+    const activeNames = new Set(
+      (activeSub?.meshPatterns ?? []).map((p) => p.toLowerCase())
+    );
 
     scene.traverse((child) => {
       if ((child as THREE.Mesh).isMesh) {
@@ -128,26 +134,18 @@ export function EcorcheModel({
         const origMat = originalMaterials.get(mesh.uuid);
         if (!origMat) return;
 
-        if (previewMode === "original") {
+        if (activeNames.has(name.toLowerCase())) {
           mesh.material = origMat;
         } else {
-          // Grey / Red preview: selected muscle reveals its original reddish tissue vertex colors
-          const isSelected =
-            selectedMeshName !== null && name === selectedMeshName;
-          if (isSelected) {
-            mesh.material = origMat;
-          } else {
-            mesh.material = isSkeleton ? neutralBoneMat : neutralMuscleMat;
-          }
+          mesh.material = isSkeleton ? neutralBoneMat : neutralMuscleMat;
         }
       }
     });
   }, [
     scene,
     originalMaterials,
-    previewMode,
     showSkeleton,
-    selectedMeshName,
+    selectedSubdivisionId,
     neutralMuscleMat,
     neutralBoneMat,
   ]);
@@ -163,11 +161,13 @@ export function EcorcheModel({
     const data = obj.userData || {};
     const name = (data.name as string) || obj.name;
     if (!name) return null;
+    const sub = findSubdivisionByMeshName(name);
     return {
       name,
       layer: data.layer as string | undefined,
       side: data.side as string | undefined,
       fma: data.fma as string | undefined,
+      subdivisionId: sub?.id,
     };
   };
 
@@ -175,18 +175,22 @@ export function EcorcheModel({
     if (event.delta > 5) return;
     event.stopPropagation();
     const info = getMeshInfo(event.object);
-    if (!info) return;
-    if (info.layer === "skeleton") return;
-    onSelectMesh(info.name === selectedMeshName ? null : info);
+    if (!info || info.layer === "skeleton") return;
+    if (info.subdivisionId) {
+      onSelectSubdivision(
+        info.subdivisionId === selectedSubdivisionId
+          ? null
+          : info.subdivisionId
+      );
+    }
   };
 
   const handlePointerMove = (event: ThreeEvent<PointerEvent>) => {
     event.stopPropagation();
     const info = getMeshInfo(event.object);
-    const isMuscle =
-      info?.layer === "superficial muscles" || info?.layer === "deep muscles";
-    document.body.style.cursor = isMuscle ? "pointer" : "auto";
-    onHoverMesh(isMuscle ? info : null);
+    const isSelectable = Boolean(info?.subdivisionId);
+    document.body.style.cursor = isSelectable ? "pointer" : "auto";
+    onHoverMesh(info && info.layer !== "skeleton" ? info : null);
   };
 
   const handlePointerOut = () => {

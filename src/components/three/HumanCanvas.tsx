@@ -1,15 +1,20 @@
 "use client";
 
 import React, { Component, Suspense, useEffect, useRef, useState } from "react";
-import { Canvas, useThree } from "@react-three/fiber";
+import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { OrbitControls } from "@react-three/drei";
 import * as THREE from "three";
 import type { OrbitControls as OrbitControlsImpl } from "three-stdlib";
-import {
-  EcorcheModel,
-  type EcorcheMeshInfo,
-  type EcorchePreviewMode,
-} from "./EcorcheModel";
+import { EcorcheModel, type EcorcheMeshInfo } from "./EcorcheModel";
+
+export type CameraView = "front" | "back" | "left" | "right";
+
+const CAMERA_POSITIONS: Record<CameraView, THREE.Vector3> = {
+  front: new THREE.Vector3(0, 0.1, 3.3),
+  back: new THREE.Vector3(0, 0.1, -3.3),
+  left: new THREE.Vector3(-3.3, 0.1, 0),
+  right: new THREE.Vector3(3.3, 0.1, 0),
+};
 
 interface ErrorBoundaryState {
   hasError: boolean;
@@ -41,7 +46,7 @@ class ModelErrorBoundary extends Component<
               3D Viewport Unavailable
             </p>
             <p className="text-xs text-zinc-500">
-              Unable to load the Écorché 3D model.
+              Unable to load the anatomical 3D model.
             </p>
           </div>
         </div>
@@ -51,48 +56,52 @@ class ModelErrorBoundary extends Component<
   }
 }
 
-function CameraPreset({
-  preset,
+function SmoothCameraRig({
+  viewRequest,
   controlsRef,
 }: {
-  preset: "front" | "back" | null;
+  viewRequest: { view: CameraView; nonce: number } | null;
   controlsRef: React.RefObject<OrbitControlsImpl | null>;
 }) {
   const { camera } = useThree();
+  const targetPos = useRef<THREE.Vector3 | null>(null);
 
   useEffect(() => {
-    if (!preset) return;
-    if (preset === "front") {
-      camera.position.set(0, 0.1, 3.3);
-    } else {
-      camera.position.set(0, 0.1, -3.3);
-    }
-    camera.lookAt(0, 0, 0);
+    if (!viewRequest) return;
+    targetPos.current = CAMERA_POSITIONS[viewRequest.view].clone();
+  }, [viewRequest]);
+
+  useFrame((_, delta) => {
+    if (!targetPos.current) return;
+    const step = 1 - Math.exp(-8 * delta);
+    camera.position.lerp(targetPos.current, step);
     if (controlsRef.current) {
-      controlsRef.current.target.set(0, 0, 0);
+      controlsRef.current.target.lerp(new THREE.Vector3(0, 0, 0), step);
       controlsRef.current.update();
     }
-  }, [preset, camera, controlsRef]);
+    if (camera.position.distanceTo(targetPos.current) < 0.015) {
+      camera.position.copy(targetPos.current);
+      targetPos.current = null;
+    }
+  });
 
   return null;
 }
 
 interface HumanCanvasProps {
-  previewMode: EcorchePreviewMode;
+  selectedSubdivisionId: string | null;
   showSkeleton: boolean;
-  cameraPreset: "front" | "back" | null;
-  selectedMeshName: string | null;
-  onSelectMesh: (info: EcorcheMeshInfo | null) => void;
+  viewRequest: { view: CameraView; nonce: number } | null;
+  onSelectSubdivision: (subdivisionId: string | null) => void;
   onHoverMesh: (info: EcorcheMeshInfo | null) => void;
   onLoadComplete?: (stats: { meshCount: number; muscleCount: number }) => void;
 }
 
 export function HumanCanvas({
-  previewMode,
+  selectedSubdivisionId,
   showSkeleton,
-  cameraPreset,
-  selectedMeshName,
-  onSelectMesh,
+  viewRequest,
+  onSelectSubdivision,
   onHoverMesh,
   onLoadComplete,
 }: HumanCanvasProps) {
@@ -107,7 +116,7 @@ export function HumanCanvas({
             3D Viewport Unavailable
           </p>
           <p className="text-xs text-zinc-500">
-            Unable to load the Écorché 3D model.
+            Unable to load the anatomical 3D model.
           </p>
         </div>
       </div>
@@ -123,7 +132,7 @@ export function HumanCanvas({
               <div className="flex flex-col items-center gap-2.5">
                 <div className="h-5 w-5 animate-spin rounded-full border-2 border-zinc-700 border-t-zinc-200" />
                 <p className="text-[11px] font-medium uppercase tracking-[0.14em] text-zinc-500">
-                  Loading Écorché Model
+                  Loading Anatomy Model
                 </p>
               </div>
             </div>
@@ -135,7 +144,7 @@ export function HumanCanvas({
             gl={{ antialias: true, powerPreference: "high-performance" }}
             style={{ width: "100%", height: "100%", touchAction: "none" }}
           >
-            <ambientLight intensity={0.65} />
+            <ambientLight intensity={0.62} />
             <directionalLight
               position={[3, 4, 4]}
               intensity={1.1}
@@ -148,17 +157,19 @@ export function HumanCanvas({
             />
             <directionalLight
               position={[-2, -1, 3]}
-              intensity={0.4}
+              intensity={0.38}
               color="#e2e8f0"
             />
 
-            <CameraPreset preset={cameraPreset} controlsRef={controlsRef} />
+            <SmoothCameraRig
+              viewRequest={viewRequest}
+              controlsRef={controlsRef}
+            />
 
             <EcorcheModel
-              previewMode={previewMode}
+              selectedSubdivisionId={selectedSubdivisionId}
               showSkeleton={showSkeleton}
-              selectedMeshName={selectedMeshName}
-              onSelectMesh={onSelectMesh}
+              onSelectSubdivision={onSelectSubdivision}
               onHoverMesh={onHoverMesh}
               onLoadComplete={onLoadComplete}
             />
