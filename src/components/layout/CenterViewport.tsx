@@ -47,8 +47,8 @@ export function CenterViewport({
       />
 
       {hoveredMuscle && (
-        <div className="pointer-events-none absolute top-7 left-1/2 -translate-x-1/2 z-20 rounded-md border border-emerald-500/70 bg-[#09090b]/90 px-3.5 py-1.5 backdrop-blur-sm">
-          <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-emerald-400">
+        <div className="pointer-events-none absolute top-7 left-1/2 -translate-x-1/2 z-20 rounded-md border border-zinc-600/80 bg-[#09090b]/90 px-3.5 py-1.5 backdrop-blur-sm">
+          <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-zinc-200">
             {hoveredMuscle.name}
           </p>
         </div>
