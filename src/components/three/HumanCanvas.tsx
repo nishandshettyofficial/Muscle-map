@@ -3,6 +3,7 @@
 import React, { Component, Suspense, useState } from "react";
 import { Canvas } from "@react-three/fiber";
 import { OrbitControls } from "@react-three/drei";
+import * as THREE from "three";
 import { HumanModel } from "./HumanModel";
 
 interface ErrorBoundaryState {
@@ -111,12 +112,17 @@ export function HumanCanvas({
             <OrbitControls
               makeDefault
               enableRotate={true}
-              enablePan={false}
+              enablePan={true}
               enableZoom={true}
               enableDamping={true}
               dampingFactor={0.06}
               rotateSpeed={0.85}
               zoomSpeed={0.9}
+              panSpeed={0.8}
+              touches={{
+                ONE: THREE.TOUCH.ROTATE,
+                TWO: THREE.TOUCH.DOLLY_PAN,
+              }}
               minDistance={1.6}
               maxDistance={5.2}
               minAzimuthAngle={-Infinity}
