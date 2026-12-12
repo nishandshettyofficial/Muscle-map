@@ -86,57 +86,6 @@ export function HumanModel({
 
         pos.needsUpdate = true;
         mesh.geometry.computeVertexNormals();
-
-        // Anatomical muscle-volume sculpting along vertex normals
-        const norm = mesh.geometry.attributes.normal;
-        const postPoseBox = new THREE.Box3().setFromBufferAttribute(
-          pos as THREE.BufferAttribute
-        );
-        const pMinY = postPoseBox.min.y;
-        const pSpanY = postPoseBox.max.y - pMinY || 1;
-        const pHalfX =
-          Math.max(Math.abs(postPoseBox.min.x), Math.abs(postPoseBox.max.x)) ||
-          1;
-        const pHalfZ =
-          Math.max(Math.abs(postPoseBox.min.z), Math.abs(postPoseBox.max.z)) ||
-          1;
-
-        if (norm) {
-          for (let i = 0; i < pos.count; i++) {
-            const x = pos.getX(i);
-            const y = pos.getY(i);
-            const z = pos.getZ(i);
-
-            const nx = x / pHalfX;
-            const ny = (y - pMinY) / pSpanY;
-            const nz = z / pHalfZ;
-
-            const region = classifyMuscleRegion(nx, ny, nz);
-            let boost = 0;
-            if (region === "shoulders") boost = 0.028;
-            else if (region === "chest") boost = 0.024;
-            else if (region === "back") boost = 0.022;
-            else if (region === "quads") boost = 0.022;
-            else if (region === "biceps" || region === "triceps") boost = 0.018;
-            else if (region === "glutes" || region === "hamstrings")
-              boost = 0.018;
-            else if (region === "calves") boost = 0.016;
-            else if (region === "forearms") boost = 0.012;
-            else if (region === "abs") boost = 0.008;
-
-            if (boost > 0) {
-              pos.setXYZ(
-                i,
-                x + norm.getX(i) * boost,
-                y + norm.getY(i) * boost,
-                z + norm.getZ(i) * boost
-              );
-            }
-          }
-          pos.needsUpdate = true;
-          mesh.geometry.computeVertexNormals();
-        }
-
         mesh.geometry.computeBoundingBox();
       }
     });
