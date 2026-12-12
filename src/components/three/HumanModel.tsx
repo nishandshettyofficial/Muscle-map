@@ -24,7 +24,7 @@ export function HumanModel({
   onSelectMuscle,
   onHoverMuscle,
 }: HumanModelProps) {
-  const { scene } = useGLTF(MODEL_PATH);
+  const { scene: rawScene } = useGLTF(MODEL_PATH);
   const meshRef = useRef<THREE.Mesh | null>(null);
 
   const matteMaterial = useMemo(
@@ -38,16 +38,68 @@ export function HumanModel({
     []
   );
 
-  const { normalizedScale, bounds } = useMemo(() => {
-    const box = new THREE.Box3().setFromObject(scene);
+  // Clone and convert T-pose to natural standing-straight pose once
+  const { scene, normalizedScale, bounds } = useMemo(() => {
+    const cloned = rawScene.clone(true);
+    const initialBox = new THREE.Box3().setFromObject(cloned);
+    const minY = initialBox.min.y;
+    const spanY = initialBox.max.y - minY || 1;
+    const halfX =
+      Math.max(Math.abs(initialBox.min.x), Math.abs(initialBox.max.x)) || 1;
+
+    const shoulderPivotX = halfX * 0.22;
+    const shoulderPivotY = minY + spanY * 0.78;
+    const armAngle = 1.24; // ~71 degrees downward
+
+    cloned.traverse((child) => {
+      if ((child as THREE.Mesh).isMesh) {
+        const mesh = child as THREE.Mesh;
+        mesh.geometry = mesh.geometry.clone();
+        const pos = mesh.geometry.attributes.position;
+        if (!pos) return;
+
+        for (let i = 0; i < pos.count; i++) {
+          const x = pos.getX(i);
+          const y = pos.getY(i);
+          const absX = Math.abs(x);
+
+          // Smoothly rotate arm vertices downward around shoulder pivot
+          if (absX > shoulderPivotX * 0.85 && y > minY + spanY * 0.62) {
+            const sign = x >= 0 ? 1 : -1;
+            const blend = Math.min(
+              1,
+              (absX - shoulderPivotX * 0.85) / (shoulderPivotX * 0.35)
+            );
+            const theta = -sign * armAngle * blend;
+            const dx = x - sign * shoulderPivotX;
+            const dy = y - shoulderPivotY;
+
+            const cos = Math.cos(theta);
+            const sin = Math.sin(theta);
+
+            const nx = sign * shoulderPivotX + dx * cos - dy * sin;
+            const ny = shoulderPivotY + dx * sin + dy * cos;
+
+            pos.setXY(i, nx, ny);
+          }
+        }
+
+        pos.needsUpdate = true;
+        mesh.geometry.computeVertexNormals();
+        mesh.geometry.computeBoundingBox();
+      }
+    });
+
+    const box = new THREE.Box3().setFromObject(cloned);
     const size = new THREE.Vector3();
     box.getSize(size);
     const maxDim = Math.max(size.x, size.y, size.z);
     return {
+      scene: cloned,
       normalizedScale: maxDim > 0 ? 2.1 / maxDim : 1,
       bounds: box,
     };
-  }, [scene]);
+  }, [rawScene]);
 
   useEffect(() => {
     scene.traverse((child) => {
