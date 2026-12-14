@@ -139,7 +139,7 @@ export function HumanCanvas({
           }
         >
           <Canvas
-            dpr={[1, 2]}
+            dpr={[1, 1.5]}
             camera={{ position: [0, 0.1, 3.3], fov: 38 }}
             gl={{ antialias: true, powerPreference: "high-performance" }}
             style={{ width: "100%", height: "100%", touchAction: "none" }}
