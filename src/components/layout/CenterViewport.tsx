@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import dynamic from "next/dynamic";
+import type { EcorcheMeshInfo } from "@/components/three/EcorcheModel";
 import type { CameraView } from "@/components/three/HumanCanvas";
 import { findSubdivisionById } from "@/data/anatomyManifest";
 
@@ -38,17 +39,18 @@ export function CenterViewport({
   selectedSubdivisionId,
   onSelectSubdivision,
 }: CenterViewportProps) {
+  const [showSkeleton, setShowSkeleton] = useState(false);
   const [viewRequest, setViewRequest] = useState<{
     view: CameraView;
     nonce: number;
   } | null>(null);
-  const [hoveredSubdivisionId, setHoveredSubdivisionId] = useState<
-    string | null
-  >(null);
+  const [hoveredMesh, setHoveredMesh] = useState<EcorcheMeshInfo | null>(null);
+  const [stats, setStats] = useState<{
+    meshCount: number;
+    muscleCount: number;
+  } | null>(null);
 
-  const activeSub =
-    findSubdivisionById(hoveredSubdivisionId) ??
-    findSubdivisionById(selectedSubdivisionId);
+  const selectedSub = findSubdivisionById(selectedSubdivisionId);
 
   return (
     <section
@@ -60,6 +62,7 @@ export function CenterViewport({
         className="pointer-events-none absolute inset-4 sm:inset-6 border border-zinc-800/40"
       />
 
+      {/* Camera & Layer Controls */}
       <div className="absolute top-6 left-1/2 -translate-x-1/2 z-20 flex flex-wrap items-center justify-center gap-1 rounded-md border border-zinc-800/90 bg-[#0c0c0e]/90 p-1 backdrop-blur-sm">
         {VIEWS.map((v) => (
           <button
@@ -76,25 +79,49 @@ export function CenterViewport({
             {v.label}
           </button>
         ))}
+        <div className="h-3.5 w-px bg-zinc-800 mx-0.5" />
+        <button
+          type="button"
+          onClick={() => setShowSkeleton((s) => !s)}
+          className={`rounded px-2.5 py-1 text-[11px] font-medium transition-colors cursor-pointer ${
+            showSkeleton
+              ? "bg-zinc-800 text-zinc-100"
+              : "text-zinc-500 hover:text-zinc-200"
+          }`}
+        >
+          {showSkeleton ? "Skeleton: On" : "Skeleton: Off"}
+        </button>
       </div>
 
-      {activeSub && (
+      {/* Hovered / Selected Muscle Readout */}
+      {(hoveredMesh || selectedSub) && (
         <div className="pointer-events-none absolute bottom-7 left-1/2 -translate-x-1/2 z-20 rounded-md border border-zinc-700/80 bg-[#09090b]/92 px-3.5 py-1.5 backdrop-blur-sm text-center">
           <p className="text-[11px] font-semibold tracking-wide text-zinc-100">
-            {activeSub.name}
+            {hoveredMesh ? hoveredMesh.name : selectedSub?.name}
           </p>
           <p className="text-[10px] font-mono text-zinc-500">
-            {activeSub.layer}
-            {activeSub.fma ? ` · ${activeSub.fma}` : ""}
+            {hoveredMesh
+              ? `${hoveredMesh.layer ?? "muscle"}${hoveredMesh.fma ? ` · ${hoveredMesh.fma}` : ""}`
+              : `${selectedSub?.layer ?? ""}${selectedSub?.fma ? ` · ${selectedSub.fma}` : ""}`}
+          </p>
+        </div>
+      )}
+
+      {stats && (
+        <div className="pointer-events-none absolute bottom-7 left-7 z-20 hidden sm:block">
+          <p className="text-[10px] font-mono text-zinc-600">
+            {stats.muscleCount} muscles · CC BY-SA 4.0
           </p>
         </div>
       )}
 
       <HumanCanvas
         selectedSubdivisionId={selectedSubdivisionId}
+        showSkeleton={showSkeleton}
         viewRequest={viewRequest}
         onSelectSubdivision={onSelectSubdivision}
-        onHoverSubdivision={setHoveredSubdivisionId}
+        onHoverMesh={setHoveredMesh}
+        onLoadComplete={setStats}
       />
     </section>
   );
