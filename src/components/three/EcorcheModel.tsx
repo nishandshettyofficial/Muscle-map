@@ -36,6 +36,24 @@ interface CachedEcorche {
 
 let cachedPromise: Promise<CachedEcorche> | null = null;
 
+function getMuscleHypertrophyAmount(name: string): number {
+  const lower = name.toLowerCase();
+  if (lower.includes("deltoid")) return 65;
+  if (lower.includes("pectoralis major")) return 62;
+  if (lower.includes("biceps brachii") || lower.includes("triceps brachii"))
+    return 56;
+  if (lower.includes("latissimus") || lower.includes("trapezius")) return 52;
+  if (
+    lower.includes("vastus") ||
+    lower.includes("rectus femoris") ||
+    lower.includes("gluteus maximus")
+  )
+    return 56;
+  if (lower.includes("gastrocnemius") || lower.includes("rectus abdominis"))
+    return 44;
+  return 32;
+}
+
 function loadEcorcheCached(): Promise<CachedEcorche> {
   if (cachedPromise) return cachedPromise;
 
@@ -47,6 +65,12 @@ function loadEcorcheCached(): Promise<CachedEcorche> {
       ECORCHE_PATH,
       (gltf) => {
         const root = gltf.scene;
+        const rawBox = new THREE.Box3().setFromObject(root);
+        const rawSize = new THREE.Vector3();
+        rawBox.getSize(rawSize);
+        const minY = rawBox.min.y;
+        const spanY = rawSize.y || 1;
+
         const meshes: THREE.Mesh[] = [];
         const originalMaterials = new Map<string, THREE.Material>();
         let muscleCount = 0;
@@ -64,6 +88,45 @@ function loadEcorcheCached(): Promise<CachedEcorche> {
 
             if (mesh.visible) {
               muscleCount++;
+              const pos = mesh.geometry.attributes.position;
+              const norm = mesh.geometry.attributes.normal;
+              if (pos && norm) {
+                const inflate = getMuscleHypertrophyAmount(name);
+                for (let i = 0; i < pos.count; i++) {
+                  const vx = pos.getX(i);
+                  const vy = pos.getY(i);
+                  const vz = pos.getZ(i);
+
+                  const nx = norm.getX(i);
+                  const ny = norm.getY(i);
+                  const nz = norm.getZ(i);
+
+                  const heightT = Math.max(0, Math.min(1, (vy - minY) / spanY));
+                  // Smooth athletic V-taper (wider shoulders/chest/lats, deeper chest/back)
+                  const upperT = Math.max(
+                    0,
+                    Math.min(1, (heightT - 0.54) / 0.26)
+                  );
+                  const smoothUpper = upperT * upperT * (3 - 2 * upperT);
+                  const headDamp =
+                    heightT > 0.85
+                      ? Math.max(0, 1 - (heightT - 0.85) / 0.06)
+                      : 1;
+
+                  const scaleX = 1 + 0.16 * smoothUpper * headDamp;
+                  const scaleZ = 1 + 0.12 * smoothUpper * headDamp;
+
+                  pos.setXYZ(
+                    i,
+                    (vx + nx * inflate) * scaleX,
+                    vy + ny * inflate * 0.4,
+                    (vz + nz * inflate) * scaleZ
+                  );
+                }
+                pos.needsUpdate = true;
+                // Keep original smooth baked normals untouched (do NOT call computeVertexNormals)
+                mesh.geometry.computeBoundingBox();
+              }
               meshes.push(mesh);
             }
 
@@ -84,8 +147,8 @@ function loadEcorcheCached(): Promise<CachedEcorche> {
         const maxDim = Math.max(size.x, size.y, size.z);
         const normalizedScale = maxDim > 0 ? 2.15 / maxDim : 1;
 
-        const headY = box.max.y - size.y * 0.066;
-        const headZ = center.z + size.z * 0.055;
+        const headY = box.max.y - size.y * 0.068;
+        const headZ = center.z + size.z * 0.05;
 
         resolve({
           scene: root,
@@ -93,7 +156,7 @@ function loadEcorcheCached(): Promise<CachedEcorche> {
           originalMaterials,
           normalizedScale,
           headCenter: [center.x, headY, headZ],
-          headScale: [size.x * 0.132, size.y * 0.066, size.z * 0.37],
+          headScale: [size.x * 0.125, size.y * 0.066, size.z * 0.34],
           muscleCount,
         });
       },
