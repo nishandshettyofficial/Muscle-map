@@ -5,7 +5,7 @@ import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { OrbitControls } from "@react-three/drei";
 import * as THREE from "three";
 import type { OrbitControls as OrbitControlsImpl } from "three-stdlib";
-import { EcorcheModel, type EcorcheMeshInfo } from "./EcorcheModel";
+import { SdfHumanBody } from "./SdfHumanBody";
 
 export type CameraView = "front" | "back" | "left" | "right";
 
@@ -46,7 +46,7 @@ class ModelErrorBoundary extends Component<
               3D Viewport Unavailable
             </p>
             <p className="text-xs text-zinc-500">
-              Unable to load the anatomical 3D model.
+              Unable to initialize the 3D WebGL viewport.
             </p>
           </div>
         </div>
@@ -90,20 +90,16 @@ function SmoothCameraRig({
 
 interface HumanCanvasProps {
   selectedSubdivisionId: string | null;
-  showSkeleton: boolean;
   viewRequest: { view: CameraView; nonce: number } | null;
   onSelectSubdivision: (subdivisionId: string | null) => void;
-  onHoverMesh: (info: EcorcheMeshInfo | null) => void;
-  onLoadComplete?: (stats: { meshCount: number; muscleCount: number }) => void;
+  onHoverSubdivision: (subdivisionId: string | null) => void;
 }
 
 export function HumanCanvas({
   selectedSubdivisionId,
-  showSkeleton,
   viewRequest,
   onSelectSubdivision,
-  onHoverMesh,
-  onLoadComplete,
+  onHoverSubdivision,
 }: HumanCanvasProps) {
   const [hasError, setHasError] = useState(false);
   const controlsRef = useRef<OrbitControlsImpl | null>(null);
@@ -116,7 +112,7 @@ export function HumanCanvas({
             3D Viewport Unavailable
           </p>
           <p className="text-xs text-zinc-500">
-            Unable to load the anatomical 3D model.
+            Unable to initialize the 3D WebGL viewport.
           </p>
         </div>
       </div>
@@ -132,7 +128,7 @@ export function HumanCanvas({
               <div className="flex flex-col items-center gap-2.5">
                 <div className="h-5 w-5 animate-spin rounded-full border-2 border-zinc-700 border-t-zinc-200" />
                 <p className="text-[11px] font-medium uppercase tracking-[0.14em] text-zinc-500">
-                  Loading Anatomy Model
+                  Generating 3D Anatomy
                 </p>
               </div>
             </div>
@@ -144,15 +140,15 @@ export function HumanCanvas({
             gl={{ antialias: true, powerPreference: "high-performance" }}
             style={{ width: "100%", height: "100%", touchAction: "none" }}
           >
-            <ambientLight intensity={0.62} />
+            <ambientLight intensity={0.58} />
             <directionalLight
               position={[3, 4, 4]}
-              intensity={1.1}
+              intensity={1.15}
               color="#ffffff"
             />
             <directionalLight
               position={[-3.5, 2, -3]}
-              intensity={0.85}
+              intensity={0.9}
               color="#cbd5e1"
             />
             <directionalLight
@@ -166,12 +162,10 @@ export function HumanCanvas({
               controlsRef={controlsRef}
             />
 
-            <EcorcheModel
+            <SdfHumanBody
               selectedSubdivisionId={selectedSubdivisionId}
-              showSkeleton={showSkeleton}
               onSelectSubdivision={onSelectSubdivision}
-              onHoverMesh={onHoverMesh}
-              onLoadComplete={onLoadComplete}
+              onHoverSubdivision={onHoverSubdivision}
             />
 
             <OrbitControls
@@ -189,7 +183,7 @@ export function HumanCanvas({
                 ONE: THREE.TOUCH.ROTATE,
                 TWO: THREE.TOUCH.DOLLY_PAN,
               }}
-              minDistance={0.9}
+              minDistance={1.1}
               maxDistance={5.5}
               minAzimuthAngle={-Infinity}
               maxAzimuthAngle={Infinity}
