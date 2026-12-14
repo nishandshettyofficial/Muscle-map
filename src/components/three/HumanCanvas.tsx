@@ -90,16 +90,14 @@ function SmoothCameraRig({
 
 interface HumanCanvasProps {
   selectedSubdivisionId: string | null;
-  showSkeleton: boolean;
   viewRequest: { view: CameraView; nonce: number } | null;
   onSelectSubdivision: (subdivisionId: string | null) => void;
   onHoverMesh: (info: EcorcheMeshInfo | null) => void;
-  onLoadComplete?: (stats: { meshCount: number; muscleCount: number }) => void;
+  onLoadComplete?: (stats: { muscleCount: number }) => void;
 }
 
 export function HumanCanvas({
   selectedSubdivisionId,
-  showSkeleton,
   viewRequest,
   onSelectSubdivision,
   onHoverMesh,
@@ -147,12 +145,12 @@ export function HumanCanvas({
             <ambientLight intensity={0.62} />
             <directionalLight
               position={[3, 4, 4]}
-              intensity={1.1}
+              intensity={1.15}
               color="#ffffff"
             />
             <directionalLight
               position={[-3.5, 2, -3]}
-              intensity={0.85}
+              intensity={0.9}
               color="#cbd5e1"
             />
             <directionalLight
@@ -168,7 +166,6 @@ export function HumanCanvas({
 
             <EcorcheModel
               selectedSubdivisionId={selectedSubdivisionId}
-              showSkeleton={showSkeleton}
               onSelectSubdivision={onSelectSubdivision}
               onHoverMesh={onHoverMesh}
               onLoadComplete={onLoadComplete}
