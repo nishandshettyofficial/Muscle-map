@@ -31,30 +31,10 @@ interface CachedEcorche {
   normalizedScale: number;
   headCenter: [number, number, number];
   headScale: [number, number, number];
-  shortsCenter: [number, number, number];
-  shortsScale: [number, number, number];
   muscleCount: number;
 }
 
 let cachedPromise: Promise<CachedEcorche> | null = null;
-
-function getMuscleHypertrophyAmount(name: string): number {
-  const lower = name.toLowerCase();
-  if (lower.includes("deltoid")) return 58;
-  if (lower.includes("pectoralis major")) return 54;
-  if (lower.includes("biceps brachii") || lower.includes("triceps brachii"))
-    return 48;
-  if (lower.includes("latissimus") || lower.includes("trapezius")) return 44;
-  if (
-    lower.includes("vastus") ||
-    lower.includes("rectus femoris") ||
-    lower.includes("gluteus maximus")
-  )
-    return 48;
-  if (lower.includes("gastrocnemius") || lower.includes("rectus abdominis"))
-    return 38;
-  return 28;
-}
 
 function loadEcorcheCached(): Promise<CachedEcorche> {
   if (cachedPromise) return cachedPromise;
@@ -67,12 +47,6 @@ function loadEcorcheCached(): Promise<CachedEcorche> {
       ECORCHE_PATH,
       (gltf) => {
         const root = gltf.scene;
-        const rawBox = new THREE.Box3().setFromObject(root);
-        const rawSize = new THREE.Vector3();
-        rawBox.getSize(rawSize);
-        const minY = rawBox.min.y;
-        const spanY = rawSize.y || 1;
-
         const meshes: THREE.Mesh[] = [];
         const originalMaterials = new Map<string, THREE.Material>();
         let muscleCount = 0;
@@ -90,42 +64,6 @@ function loadEcorcheCached(): Promise<CachedEcorche> {
 
             if (mesh.visible) {
               muscleCount++;
-              const pos = mesh.geometry.attributes.position;
-              const norm = mesh.geometry.attributes.normal;
-              if (pos && norm) {
-                const inflate = getMuscleHypertrophyAmount(name);
-                for (let i = 0; i < pos.count; i++) {
-                  const vx = pos.getX(i);
-                  const vy = pos.getY(i);
-                  const vz = pos.getZ(i);
-
-                  const nx = norm.getX(i);
-                  const ny = norm.getY(i);
-                  const nz = norm.getZ(i);
-
-                  const heightT = Math.max(0, Math.min(1, (vy - minY) / spanY));
-                  const upperT = Math.max(
-                    0,
-                    Math.min(1, (heightT - 0.55) / 0.25)
-                  );
-                  const vTaper = 1 + 0.14 * upperT * upperT * (3 - 2 * upperT);
-                  const headDamp =
-                    heightT > 0.86
-                      ? Math.max(0, 1 - (heightT - 0.86) / 0.06)
-                      : 1;
-                  const scaleX = 1 + (vTaper - 1) * headDamp;
-
-                  pos.setXYZ(
-                    i,
-                    (vx + nx * inflate) * scaleX,
-                    vy + ny * inflate * 0.45,
-                    vz + nz * inflate
-                  );
-                }
-                pos.needsUpdate = true;
-                mesh.geometry.computeVertexNormals();
-                mesh.geometry.computeBoundingBox();
-              }
               meshes.push(mesh);
             }
 
@@ -148,7 +86,6 @@ function loadEcorcheCached(): Promise<CachedEcorche> {
 
         const headY = box.max.y - size.y * 0.066;
         const headZ = center.z + size.z * 0.055;
-        const shortsY = box.min.y + size.y * 0.5;
 
         resolve({
           scene: root,
@@ -157,8 +94,6 @@ function loadEcorcheCached(): Promise<CachedEcorche> {
           normalizedScale,
           headCenter: [center.x, headY, headZ],
           headScale: [size.x * 0.132, size.y * 0.066, size.z * 0.37],
-          shortsCenter: [center.x, shortsY, center.z + size.z * 0.015],
-          shortsScale: [size.x * 0.265, size.y * 0.105, size.z * 0.43],
           muscleCount,
         });
       },
@@ -215,28 +150,14 @@ export function EcorcheModel({
     () =>
       new THREE.MeshStandardMaterial({
         color: new THREE.Color("#9aa0a9"),
-        roughness: 0.7,
+        roughness: 0.72,
         metalness: 0.06,
         vertexColors: false,
       }),
     []
   );
 
-  const shortsMat = useMemo(
-    () =>
-      new THREE.MeshStandardMaterial({
-        color: new THREE.Color("#1c1e24"),
-        roughness: 0.86,
-        metalness: 0.04,
-      }),
-    []
-  );
-
   const headGeo = useMemo(() => new THREE.SphereGeometry(1, 32, 24), []);
-  const shortsGeo = useMemo(
-    () => new THREE.CylinderGeometry(0.95, 1.0, 1, 36, 1, false),
-    []
-  );
 
   useEffect(() => {
     let cancelled = false;
@@ -263,11 +184,9 @@ export function EcorcheModel({
   useEffect(() => {
     return () => {
       neutralMuscleMat.dispose();
-      shortsMat.dispose();
       headGeo.dispose();
-      shortsGeo.dispose();
     };
-  }, [neutralMuscleMat, shortsMat, headGeo, shortsGeo]);
+  }, [neutralMuscleMat, headGeo]);
 
   const getMeshInfo = (obj: THREE.Object3D): EcorcheMeshInfo | null => {
     const data = obj.userData || {};
@@ -322,12 +241,6 @@ export function EcorcheModel({
           material={neutralMuscleMat}
           position={model.headCenter}
           scale={model.headScale}
-        />
-        <mesh
-          geometry={shortsGeo}
-          material={shortsMat}
-          position={model.shortsCenter}
-          scale={model.shortsScale}
         />
       </group>
     </Center>
