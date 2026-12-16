@@ -425,133 +425,43 @@ function prepareBody(source: THREE.Group): PreparedBody {
   // 2. Smooth head & shorts/pelvis across welded graph (pure Laplacian melt eliminates any chin lip or nose bulge)
   smoothWeldedPositions(weldedPos, adjacency, smoothWeights, 44, 0.64);
 
-  // 4. Natural, relaxed pro-bodybuilder posture (contrapposto weight shift, spine S-curve,
-  //    relaxed shoulders, natural elbow bend, relaxed wrists/fingers, and natural leg/foot stance)
-  const elbowY = originalBounds.min.y + spanY * 0.625;
-  const wristY = originalBounds.min.y + spanY * 0.475;
-
+  // 4. Relaxed A-pose (~22 deg, closer to torso like reference image) & straighter feet
   for (let i = 0; i < weldedCount; i++) {
     const o = i * 3;
-    let wx = weldedPos[o];
-    let wy = weldedPos[o + 1];
-    let wz = weldedPos[o + 2];
+    const wx = weldedPos[o];
+    const wy = weldedPos[o + 1];
+    const wz = weldedPos[o + 2];
     const ny = (wy - originalBounds.min.y) / spanY;
-    const absNx = Math.abs(wx) / halfWidth;
     const side = Math.sign(wx);
-
-    // 4a. Subtle contrapposto weight shift onto viewer-left leg (x < 0) & relaxed hip drop on viewer-right (x > 0)
-    const pelvisWeight =
-      THREE.MathUtils.smoothstep(ny, 0.25, 0.48) *
-      (1 - THREE.MathUtils.smoothstep(ny, 0.62, 0.78));
-    wx -= spanY * 0.011 * pelvisWeight;
-
-    // Gentle hip tilt (viewer-right hip drops slightly) + counter-tilt at shoulders
-    const hipTilt = THREE.MathUtils.smoothstep(ny, 0.38, 0.52) * (1 - THREE.MathUtils.smoothstep(ny, 0.58, 0.74));
-    wy -= (wx / halfWidth) * spanY * 0.008 * hipTilt;
-
-    // 4b. Natural spine S-curve (subtle lumbar lordosis + thoracic poise + relaxed head tilt)
-    if (ny > 0.50) {
-      const lumbar = Math.sin(THREE.MathUtils.clamp((ny - 0.50) / 0.22, 0, 1) * Math.PI);
-      const upper = THREE.MathUtils.smoothstep(ny, 0.72, 0.88);
-      wz += spanY * (0.007 * lumbar - 0.005 * upper);
-    }
-    if (ny > 0.87) {
-      const headT = THREE.MathUtils.smoothstep(ny, 0.87, 0.94);
-      wx += spanY * 0.004 * headT;
-      wz += spanY * 0.005 * headT;
-    }
-
-    // 4c. Relaxed shoulders (drop outer shoulder cap slightly so traps aren't hunched/squared)
-    if (ny > 0.73 && absNx > 0.18) {
-      const dropX = THREE.MathUtils.smoothstep(absNx, 0.18, 0.36);
-      const dropY = THREE.MathUtils.smoothstep(ny, 0.73, 0.79);
-      wy -= spanY * 0.010 * dropX * dropY;
-    }
-
-    // 4d. Arms: natural hang with lat clearance, subtle asymmetry, elbow bend, & relaxed curved fingers
-    //     Strictly mask to actual arm vertices (shoulder/upper-arm ny>0.66 or forearm/hand absNx>0.33)
-    //     so outer hips and shorts are NEVER pulled by arm rotation.
     const armDistance = Math.abs(wx) - shoulderX;
-    const armRegionMask = Math.min(
-      1,
-      THREE.MathUtils.smoothstep(ny, 0.66, 0.73) +
-        THREE.MathUtils.smoothstep(absNx, 0.32, 0.37)
-    );
-    if (ny > 0.40 && side !== 0 && armDistance > 0 && armRegionMask > 0.001) {
+    if (ny > 0.42 && side !== 0 && armDistance > 0) {
       const blendT = THREE.MathUtils.clamp(
         armDistance / (halfWidth - shoulderX),
         0,
         1
       );
-      const blend = blendT * blendT * (3 - 2 * blendT) * armRegionMask;
-      // Slight natural asymmetry between left & right arm hang (both rotate downward)
-      const armHangAngle = -side * (side > 0 ? 0.43 : 0.39);
-      const angle = armHangAngle * blend;
+      const blend = blendT * blendT * (3 - 2 * blendT);
+      const angle = -side * 0.40 * blend;
       const dx = wx - side * shoulderX;
       const dy = wy - shoulderY;
       const cosine = Math.cos(angle);
       const sine = Math.sin(angle);
-      wx = side * shoulderX + dx * cosine - dy * sine;
-      wy = shoulderY + dx * sine + dy * cosine;
-
-      // Subtle natural forward bend at the elbow (~10 deg left, ~12 deg right)
-      const postNy = (wy - originalBounds.min.y) / spanY;
-      if (postNy < 0.635) {
-        const elbowT = 1 - THREE.MathUtils.smoothstep(postNy, 0.565, 0.635);
-        const elbowAngle = (side > 0 ? 0.21 : 0.17) * elbowT;
-        const ey = wy - elbowY;
-        const ez = wz;
-        const cosE = Math.cos(elbowAngle);
-        const sinE = Math.sin(elbowAngle);
-        wy = elbowY + ey * cosE + ez * sinE;
-        wz = -ey * sinE + ez * cosE;
-      }
-
-      // Relaxed wrist & gently curled resting fingers
-      const handNy = (wy - originalBounds.min.y) / spanY;
-      if (handNy < 0.485) {
-        const wristT = 1 - THREE.MathUtils.smoothstep(handNy, 0.445, 0.485);
-        // Subtle inward wrist relaxation
-        wx -= side * spanY * 0.005 * wristT;
-        // Gentle finger curl (more curl toward fingertips)
-        if (handNy < 0.455) {
-          const curlT = 1 - THREE.MathUtils.smoothstep(handNy, 0.415, 0.455);
-          const hy = wy - wristY;
-          wz += spanY * 0.014 * curlT * curlT;
-          wx -= side * spanY * 0.009 * curlT * curlT;
-          wy = wristY + hy * (1 - 0.04 * curlT);
-        }
-      }
+      weldedPos[o] = side * shoulderX + dx * cosine - dy * sine;
+      weldedPos[o + 1] = shoulderY + dx * sine + dy * cosine;
     }
 
-    // 4e. Legs & Feet: planted weight-bearing leg (x < 0), relaxed slightly-forward leg (x > 0)
-    //     Only bend below the shorts hem (ny < 0.38) with smooth X-fade so shorts/crotch never tear
-    if (ny < 0.38 && wx > 0) {
-      const sideFade = THREE.MathUtils.smoothstep(wx / halfWidth, 0.02, 0.09);
-      const legRelax = (1 - THREE.MathUtils.smoothstep(ny, 0.28, 0.38)) * sideFade;
-      const kneeSoft = Math.sin(THREE.MathUtils.clamp(ny / 0.34, 0, 1) * Math.PI) * sideFade;
-      wz += spanY * (0.011 * legRelax + 0.006 * kneeSoft);
-      wx += spanY * 0.005 * legRelax;
-    }
-
-    // Natural foot stance (~8 deg planted, ~12 deg relaxed)
+    // Slightly straighten outward foot splay toward front
     if (ny < 0.065 && side !== 0) {
       const footFade = 1 - THREE.MathUtils.smoothstep(ny, 0.025, 0.065);
       const ankleX = side * halfWidth * 0.14;
-      const footAngle = side * (side > 0 ? 0.10 : 0.14) * footFade;
+      const footAngle = side * 0.14 * footFade;
       const fx = wx - ankleX;
       const fz = wz;
       const cosF = Math.cos(footAngle);
       const sinF = Math.sin(footAngle);
-      wx = ankleX + fx * cosF - fz * sinF;
-      wz = fx * sinF + fz * cosF;
-      // Keep relaxed knee/foot height grounded at y >= originalBounds.min.y
-      if (wy < originalBounds.min.y) wy = originalBounds.min.y;
+      weldedPos[o] = ankleX + fx * cosF - fz * sinF;
+      weldedPos[o + 2] = fx * sinF + fz * cosF;
     }
-
-    weldedPos[o] = wx;
-    weldedPos[o + 1] = wy;
-    weldedPos[o + 2] = wz;
   }
 
   // Write posed positions & compute initial normals before shorts physical thickness
@@ -587,8 +497,8 @@ function prepareBody(source: THREE.Group): PreparedBody {
     adjacency
   );
 
-  // 5. Pro-bodybuilder hypertrophy sculpting + gentle compression shorts 3D relief
-  const thicknessScale = preSpanY * 0.0008;
+  // 5. Pro-bodybuilder hypertrophy sculpting + compression shorts 3D relief
+  const thicknessScale = preSpanY * 0.0018;
   const muscleScale = preSpanY * 0.0032;
 
   for (let i = 0; i < weldedCount; i++) {
@@ -648,12 +558,12 @@ function prepareBody(source: THREE.Group): PreparedBody {
       weldedPos[o + 2] += preNorm[o + 2] * mOff;
     }
 
-    // 5b. Compression shorts physical 3D thickness & waistband/hem relief (smooth transition, hugs thighs)
+    // 5b. Compression shorts physical 3D thickness & waistband/hem relief
     const shortsTop = 0.562 - bodyX * 0.012 + (1 - THREE.MathUtils.smoothstep(bodyZ, -0.25, 0.10)) * 0.022;
     const shortsBottom = 0.408 + bodyX * 0.006;
     const inX = 1 - THREE.MathUtils.smoothstep(bodyX, 0.46, 0.49);
-    const topMask = 1 - THREE.MathUtils.smoothstep(bodyY, shortsTop - 0.008, shortsTop + 0.008);
-    const botMask = THREE.MathUtils.smoothstep(bodyY, shortsBottom - 0.008, shortsBottom + 0.008);
+    const topMask = 1 - THREE.MathUtils.smoothstep(bodyY, shortsTop - 0.003, shortsTop + 0.003);
+    const botMask = THREE.MathUtils.smoothstep(bodyY, shortsBottom - 0.003, shortsBottom + 0.003);
     const mask = topMask * botMask * inX;
 
     if (mask > 0.001) {
