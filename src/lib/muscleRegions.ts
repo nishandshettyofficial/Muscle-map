@@ -25,54 +25,49 @@ export function classifyMuscleSubdivision(
   // Head, neck & feet
   if (ny > 0.845 || ny < 0.055) return null;
 
+  // Compression shorts coverage: front/side/groin area is covered & non-selectable
+  const shortsTop = 0.562 - absX * 0.012 + (nz < -0.05 ? 0.020 : 0);
+  const shortsBottom = 0.408 + absX * 0.006;
+  if (ny >= shortsBottom && ny <= shortsTop && absX < 0.44) {
+    // Only posterior glutes on the back of the shorts are selectable
+    if (nz < -0.15 && ny >= 0.455) {
+      return ny > 0.528 && absX > 0.16 ? "gluteus_medius" : "gluteus_maximus";
+    }
+    return null;
+  }
+
   // Lower leg (ny: 0.055 .. 0.285)
   if (ny >= 0.055 && ny < 0.285) {
     if (nz >= 0.08) {
-      // Anterior shin (Tibialis Anterior)
       return "tibialis_anterior";
     }
-    // Posterior calf
     if (ny < 0.16) return "soleus";
     return absX < 0.14 ? "gastrocnemius_medial" : "gastrocnemius_lateral";
   }
 
-  // Upper leg / Thigh (ny: 0.285 .. 0.485)
-  if (ny >= 0.285 && ny < 0.485 && absX < 0.34) {
-    // Inner thigh adductors
-    if (absX < 0.095 && ny >= 0.355) {
+  // Exposed Upper leg / Thigh below shorts (ny: 0.285 .. shortsBottom)
+  if (ny >= 0.285 && ny < shortsBottom && absX < 0.34) {
+    if (absX < 0.095 && ny >= 0.345) {
       return "adductor_group";
     }
     if (nz >= 0.0) {
-      // Quadriceps subdivisions
       if (ny < 0.345 && absX < 0.15) return "vastus_medialis";
-      if (absX > 0.17) return "vastus_lateralis";
+      if (absX > 0.165) return "vastus_lateralis";
       return "rectus_femoris";
     }
-    // Posterior hamstrings
     if (absX > 0.165) return "biceps_femoris";
     if (absX > 0.105) return "semitendinosus";
     return "semimembranosus";
   }
 
-  // Pelvis / Glutes / Lower Core (ny: 0.485 .. 0.565)
-  if (ny >= 0.485 && ny < 0.565 && absX < 0.34) {
-    if (nz < -0.04) {
-      return ny > 0.53 && absX > 0.16 ? "gluteus_medius" : "gluteus_maximus";
-    }
-    if (nz >= 0.0) {
-      return absX > 0.145 ? "external_oblique" : "rectus_abdominis";
-    }
-    return null;
-  }
-
-  // Forearms (ny: 0.44 .. 0.63, outer arms)
-  if (absX > 0.40 && ny >= 0.44 && ny < 0.63) {
-    if (ny > 0.565 && nz >= -0.05) return "brachioradialis";
+  // Forearms (ny: 0.42 .. 0.625, outer arms)
+  if (absX > 0.44 && ny >= 0.42 && ny < 0.625) {
+    if (ny > 0.555 && nz >= -0.05) return "brachioradialis";
     return nz >= 0.0 ? "forearm_flexors" : "forearm_extensors";
   }
 
-  // Upper arms (ny: 0.62 .. 0.735, outer arms below deltoid cap)
-  if (absX > 0.33 && ny >= 0.62 && ny < 0.735) {
+  // Upper arms (ny: 0.625 .. 0.728, outer arms below deltoid cap)
+  if (absX > 0.33 && ny >= 0.625 && ny < 0.728) {
     if (nz >= 0.0) {
       if (ny < 0.675 && absX > 0.39) return "brachialis";
       return absX > 0.39 ? "biceps_long_head" : "biceps_short_head";
@@ -81,20 +76,19 @@ export function classifyMuscleSubdivision(
     return absX > 0.40 ? "triceps_lateral_head" : "triceps_long_head";
   }
 
-  // Shoulders / Deltoids (ny: 0.735 .. 0.825, rounded shoulder cap)
-  if (absX > 0.27 && ny >= 0.735 && ny <= 0.825) {
-    if (nz > 0.04) return "deltoid_anterior";
+  // Shoulders / Deltoids (ny: 0.728 .. 0.825, clean non-mixed separation)
+  if (absX > 0.28 && ny >= 0.728 && ny <= 0.825) {
+    if (nz > 0.08) return "deltoid_anterior";
     if (nz < -0.08) return "deltoid_posterior";
     return "deltoid_lateral";
   }
 
   // Torso (absX <= 0.33)
   if (absX <= 0.33) {
-    // Anterior torso
     if (nz >= 0.0) {
-      // Core (ny: 0.565 .. 0.712)
-      if (ny >= 0.565 && ny < 0.712) {
-        return absX > 0.145 ? "external_oblique" : "rectus_abdominis";
+      // Core above shorts (ny: 0.562 .. 0.712)
+      if (ny > shortsTop && ny < 0.712) {
+        return absX > 0.14 ? "external_oblique" : "rectus_abdominis";
       }
       // Chest (ny: 0.712 .. 0.808)
       if (ny >= 0.712 && ny < 0.808) {
@@ -102,8 +96,7 @@ export function classifyMuscleSubdivision(
         if (ny >= 0.736) return "pec_major_sternocostal";
         return "pec_major_abdominal";
       }
-      // Upper traps visible from front (ny: 0.805 .. 0.845)
-      if (ny >= 0.805) {
+      if (ny >= 0.808) {
         return "trapezius_upper";
       }
     }
@@ -114,8 +107,8 @@ export function classifyMuscleSubdivision(
       if (ny >= 0.73 && absX < 0.14) return "trapezius_middle";
       if (ny >= 0.675 && absX < 0.11) return "trapezius_lower";
       if (ny >= 0.705 && absX >= 0.14 && absX <= 0.26) return "teres_major_minor";
-      if (ny >= 0.565 && ny < 0.675 && absX < 0.105) return "erector_spinae";
-      if (ny >= 0.565 && ny < 0.76) return "latissimus_dorsi";
+      if (ny >= 0.575 && ny < 0.675 && absX < 0.105) return "erector_spinae";
+      if (ny >= 0.575 && ny < 0.76) return "latissimus_dorsi";
       return "trapezius_middle";
     }
   }
@@ -123,12 +116,6 @@ export function classifyMuscleSubdivision(
   return null;
 }
 
-/**
- * Classifies a normalized 3D point on the human silhouette into a coarse muscle group ID.
- * ny: 0 (feet) -> 1 (head)
- * nx: -1 (left) -> +1 (right)
- * nz: -1 (back/posterior) -> +1 (front/anterior)
- */
 export function classifyMuscleRegion(
   nx: number,
   ny: number,

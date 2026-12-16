@@ -361,10 +361,10 @@ function prepareBody(source: THREE.Group): PreparedBody {
   const shoulderX = halfWidth * 0.28;
   const shoulderY = originalBounds.min.y + spanY * 0.79;
   const faceCenterY = originalBounds.min.y + spanY * 0.930;
-  const faceRadiusX = halfWidth * 0.118;
-  const faceRadiusY = spanY * 0.068;
-  const faceCenterZ = 0.012;
-  const faceDepth = 0.105;
+  const faceRadiusX = halfWidth * 0.114;
+  const faceRadiusY = spanY * 0.066;
+  const faceCenterZ = 0.008;
+  const faceDepth = 0.068;
 
   const entries: MeshEntry[] = [];
   let vertexOffset = 0;
@@ -400,9 +400,9 @@ function prepareBody(source: THREE.Group): PreparedBody {
     const ny = (wy - originalBounds.min.y) / spanY;
     const absNx = Math.abs(wx) / halfWidth;
 
-    // 1. Smooth entire head & tuck ears into clean mannequin oval
-    if (ny > 0.878) {
-      const headFade = THREE.MathUtils.smoothstep(ny, 0.878, 0.90);
+    // 1. Smooth entire head & chin-to-neck transition (no hard cutoff) & tuck ears
+    if (ny > 0.862) {
+      const headFade = THREE.MathUtils.smoothstep(ny, 0.862, 0.892);
       smoothWeights[i] = Math.max(smoothWeights[i], 1.0 * headFade);
 
       const earY = 1 - Math.min(1, Math.abs(ny - 0.924) / 0.036);
@@ -422,35 +422,8 @@ function prepareBody(source: THREE.Group): PreparedBody {
     }
   }
 
-  smoothWeldedPositions(weldedPos, adjacency, smoothWeights, 28, 0.62);
-
-  // 3. Blend front face toward featureless mannequin ellipsoid + smooth entire head/chin
-  const faceFinishWeights = new Float32Array(weldedCount);
-  for (let i = 0; i < weldedCount; i++) {
-    const o = i * 3;
-    const wx = weldedPos[o];
-    const wy = weldedPos[o + 1];
-    const wz = weldedPos[o + 2];
-    const ny = (wy - originalBounds.min.y) / spanY;
-
-    if (ny > 0.875 && wz > faceCenterZ - 0.005) {
-      const fx = wx / faceRadiusX;
-      const fy = (wy - faceCenterY) / faceRadiusY;
-      const r2 = fx * fx + fy * fy;
-      if (r2 < 1.15) {
-        const chinTaper = THREE.MathUtils.smoothstep(ny, 0.875, 0.905);
-        const blend = (1 - THREE.MathUtils.smoothstep(r2, 0.55, 1.15)) * chinTaper;
-        const targetZ =
-          faceCenterZ +
-          faceDepth * Math.sqrt(Math.max(0, 1 - Math.min(r2, 0.999)));
-        weldedPos[o + 2] = THREE.MathUtils.lerp(wz, targetZ, blend);
-      }
-    }
-    if (ny > 0.868) {
-      faceFinishWeights[i] = THREE.MathUtils.smoothstep(ny, 0.868, 0.895);
-    }
-  }
-  smoothWeldedPositions(weldedPos, adjacency, faceFinishWeights, 18, 0.60);
+  // 2. Smooth head & shorts/pelvis across welded graph (pure Laplacian melt eliminates any chin lip or nose bulge)
+  smoothWeldedPositions(weldedPos, adjacency, smoothWeights, 44, 0.64);
 
   // 4. Relaxed A-pose (~22 deg, closer to torso like reference image) & straighter feet
   for (let i = 0; i < weldedCount; i++) {
@@ -515,7 +488,7 @@ function prepareBody(source: THREE.Group): PreparedBody {
     Math.max(Math.abs(preBounds.min.z), Math.abs(preBounds.max.z)) || 1;
   const preSpanY = preSize.y || 1;
 
-  // Compute welded normals for physical shorts inflation
+  // Compute welded normals for physical shorts inflation & pro-bodybuilder muscle sculpting
   const { weldedNorm: preNorm } = computeWeldedNormalsAndCavity(
     entries,
     weldedCount,
@@ -524,8 +497,10 @@ function prepareBody(source: THREE.Group): PreparedBody {
     adjacency
   );
 
-  // 5. Give compression shorts real 3D physical thickness (waistband + leg hem relief)
-  const thicknessScale = preSpanY * 0.0014;
+  // 5. Pro-bodybuilder hypertrophy sculpting + compression shorts 3D relief
+  const thicknessScale = preSpanY * 0.0018;
+  const muscleScale = preSpanY * 0.0032;
+
   for (let i = 0; i < weldedCount; i++) {
     const o = i * 3;
     const wx = weldedPos[o];
@@ -535,8 +510,57 @@ function prepareBody(source: THREE.Group): PreparedBody {
     const bodyY = (wy - preBounds.min.y) / preSpanY;
     const bodyZ = wz / preHalfDepth;
 
-    const shortsTop = 0.562 - bodyX * 0.015 + (1 - THREE.MathUtils.smoothstep(bodyZ, -0.25, 0.10)) * 0.024;
-    const shortsBottom = 0.405 + bodyX * 0.008;
+    // 5a. Pro-bodybuilder muscle fullness & separation
+    let sculpt = 0;
+    if (bodyZ > 0.08) {
+      // Fuller upper/mid pectorals with crisp sternum & lower-pec separation
+      const pecY =
+        THREE.MathUtils.smoothstep(bodyY, 0.715, 0.735) *
+        (1 - THREE.MathUtils.smoothstep(bodyY, 0.785, 0.805));
+      const pecX =
+        THREE.MathUtils.smoothstep(bodyX, 0.012, 0.035) *
+        (1 - THREE.MathUtils.smoothstep(bodyX, 0.19, 0.24));
+      sculpt += pecY * pecX * 1.15;
+
+      // Chiseled 6-pack rectus abdominis blocks
+      const abY =
+        THREE.MathUtils.smoothstep(bodyY, 0.575, 0.592) *
+        (1 - THREE.MathUtils.smoothstep(bodyY, 0.692, 0.712));
+      const abX =
+        THREE.MathUtils.smoothstep(bodyX, 0.012, 0.028) *
+        (1 - THREE.MathUtils.smoothstep(bodyX, 0.095, 0.125));
+      const abSeg = Math.pow(Math.abs(Math.sin((bodyY - 0.575) * Math.PI * 24)), 0.45);
+      sculpt += abY * abX * abSeg * 0.75;
+
+      // Quad sweep (rectus femoris & vastus lateralis/medialis)
+      const quadY =
+        THREE.MathUtils.smoothstep(bodyY, 0.295, 0.325) *
+        (1 - THREE.MathUtils.smoothstep(bodyY, 0.395, 0.415));
+      const quadX =
+        THREE.MathUtils.smoothstep(bodyX, 0.06, 0.10) *
+        (1 - THREE.MathUtils.smoothstep(bodyX, 0.21, 0.25));
+      sculpt += quadY * quadX * 0.7;
+    }
+
+    // Fuller 3D-capped deltoids (front, side, rear)
+    const deltY =
+      THREE.MathUtils.smoothstep(bodyY, 0.732, 0.755) *
+      (1 - THREE.MathUtils.smoothstep(bodyY, 0.805, 0.825));
+    const deltX =
+      THREE.MathUtils.smoothstep(bodyX, 0.27, 0.32) *
+      (1 - THREE.MathUtils.smoothstep(bodyX, 0.42, 0.48));
+    sculpt += deltY * deltX * 0.95;
+
+    if (sculpt > 0.001) {
+      const mOff = muscleScale * sculpt;
+      weldedPos[o] += preNorm[o] * mOff;
+      weldedPos[o + 1] += preNorm[o + 1] * mOff;
+      weldedPos[o + 2] += preNorm[o + 2] * mOff;
+    }
+
+    // 5b. Compression shorts physical 3D thickness & waistband/hem relief
+    const shortsTop = 0.562 - bodyX * 0.012 + (1 - THREE.MathUtils.smoothstep(bodyZ, -0.25, 0.10)) * 0.022;
+    const shortsBottom = 0.408 + bodyX * 0.006;
     const inX = 1 - THREE.MathUtils.smoothstep(bodyX, 0.46, 0.49);
     const topMask = 1 - THREE.MathUtils.smoothstep(bodyY, shortsTop - 0.003, shortsTop + 0.003);
     const botMask = THREE.MathUtils.smoothstep(bodyY, shortsBottom - 0.003, shortsBottom + 0.003);
@@ -549,7 +573,7 @@ function prepareBody(source: THREE.Group): PreparedBody {
       const hemBoost =
         THREE.MathUtils.smoothstep(bodyY, shortsBottom + 0.002, shortsBottom + 0.006) *
         (1 - THREE.MathUtils.smoothstep(bodyY, shortsBottom + 0.012, shortsBottom + 0.016));
-      const offset = thicknessScale * mask * (1.0 + 0.6 * Math.max(waistbandBoost, hemBoost));
+      const offset = thicknessScale * mask * (1.0 + 0.65 * Math.max(waistbandBoost, hemBoost));
       weldedPos[o] += preNorm[o] * offset;
       weldedPos[o + 1] += preNorm[o + 1] * offset;
       weldedPos[o + 2] += preNorm[o + 2] * offset;
@@ -639,10 +663,10 @@ float subdivisionMask(float id, float bx, float by, float bz) {
   if (id < 3.5) return band(by, 0.710, 0.736, 0.010) * (1.0 - smoothstep(0.23, 0.27, bx)) * front;
   if (id < 4.5) return band(by, 0.725, 0.780, 0.012) * band(bx, 0.08, 0.23, 0.015) * front;
 
-  // Shoulders (5..7)
-  if (id < 5.5) return band(by, 0.725, 0.818, 0.012) * band(bx, 0.30, 0.52, 0.02) * smoothstep(-0.02, 0.16, bz);
-  if (id < 6.5) return band(by, 0.720, 0.822, 0.012) * band(bx, 0.34, 0.58, 0.02) * (1.0 - smoothstep(0.18, 0.34, abs(bz)));
-  if (id < 7.5) return band(by, 0.725, 0.818, 0.012) * band(bx, 0.30, 0.52, 0.02) * smoothstep(0.02, -0.18, bz);
+  // Shoulders (5..7) — mutually exclusive Anterior, Lateral, and Posterior heads
+  if (id < 5.5) return band(by, 0.728, 0.818, 0.012) * band(bx, 0.28, 0.48, 0.02) * smoothstep(0.06, 0.16, bz);
+  if (id < 6.5) return band(by, 0.722, 0.822, 0.012) * band(bx, 0.34, 0.58, 0.02) * (1.0 - smoothstep(0.06, 0.16, abs(bz)));
+  if (id < 7.5) return band(by, 0.728, 0.818, 0.012) * band(bx, 0.28, 0.48, 0.02) * smoothstep(-0.06, -0.16, bz);
 
   // Biceps (8..10)
   if (id < 8.5) return band(by, 0.635, 0.735, 0.014) * band(bx, 0.38, 0.56, 0.02) * smoothstep(-0.02, 0.18, bz);
@@ -709,13 +733,13 @@ float bodyX = abs(vBodyData.x);
 float bodyY = vBodyData.y;
 float bodyZ = vBodyData.z;
 
-// Soft ZBrush-style clay cavity darkening in anatomical grooves
-float clayAO = mix(1.04, 0.55, smoothstep(0.47, 0.78, vCavity));
+// Soft ZBrush-style clay cavity darkening in anatomical grooves (sharper pro-bodybuilder definition)
+float clayAO = mix(1.06, 0.44, smoothstep(0.46, 0.72, vCavity));
 diffuseColor.rgb *= clayAO;
 
-// Compression shorts: clean waistband below navel down to mid-upper thigh (covers rear waistband cleanly)
-float shortsTop = 0.562 - bodyX * 0.015 + (1.0 - smoothstep(-0.25, 0.10, bodyZ)) * 0.024;
-float shortsBottom = 0.405 + bodyX * 0.008;
+// Original compression shorts: clean waistband below navel down to mid-upper thigh
+float shortsTop = 0.562 - bodyX * 0.012 + (1.0 - smoothstep(-0.25, 0.10, bodyZ)) * 0.022;
+float shortsBottom = 0.408 + bodyX * 0.006;
 float inShortsX = 1.0 - smoothstep(0.46, 0.49, bodyX);
 float shortsMask = (1.0 - smoothstep(shortsTop - 0.0025, shortsTop + 0.0025, bodyY))
   * smoothstep(shortsBottom - 0.0025, shortsBottom + 0.0025, bodyY)
@@ -725,9 +749,15 @@ float waistband = smoothstep(shortsTop - 0.016, shortsTop - 0.012, bodyY)
   * (1.0 - smoothstep(shortsTop - 0.002, shortsTop + 0.001, bodyY));
 float hem = smoothstep(shortsBottom + 0.002, shortsBottom + 0.005, bodyY)
   * (1.0 - smoothstep(shortsBottom + 0.012, shortsBottom + 0.015, bodyY));
+float centerStitch = smoothstep(0.008, 0.002, bodyX) * smoothstep(0.0, 0.25, bodyZ)
+  * (1.0 - smoothstep(0.48, 0.53, bodyY));
+float sideSeam = (1.0 - smoothstep(0.01, 0.05, abs(bodyZ))) * smoothstep(0.18, 0.25, bodyX);
 float seamLine = max(
-  smoothstep(shortsTop - 0.017, shortsTop - 0.015, bodyY) * (1.0 - smoothstep(shortsTop - 0.015, shortsTop - 0.013, bodyY)),
-  smoothstep(shortsBottom + 0.012, shortsBottom + 0.014, bodyY) * (1.0 - smoothstep(shortsBottom + 0.014, shortsBottom + 0.016, bodyY))
+  max(
+    smoothstep(shortsTop - 0.017, shortsTop - 0.015, bodyY) * (1.0 - smoothstep(shortsTop - 0.015, shortsTop - 0.013, bodyY)),
+    smoothstep(shortsBottom + 0.012, shortsBottom + 0.014, bodyY) * (1.0 - smoothstep(shortsBottom + 0.014, shortsBottom + 0.016, bodyY))
+  ),
+  max(centerStitch, sideSeam) * 0.45
 );
 
 // Subtle contact shadow right above waistband & below leg hem
@@ -739,12 +769,17 @@ float shortsCavity = mix(1.04, 0.78, smoothstep(0.48, 0.78, vCavity));
 vec3 shortsBase = vec3(0.014, 0.015, 0.017) * shortsCavity;
 vec3 shortsBand = vec3(0.024, 0.026, 0.029);
 vec3 shortsColor = mix(shortsBase, shortsBand, max(waistband, hem) * 0.65);
-shortsColor = mix(shortsColor, vec3(0.008, 0.009, 0.010), seamLine * 0.75);
+shortsColor = mix(shortsColor, vec3(0.007, 0.008, 0.009), seamLine * 0.75);
 diffuseColor.rgb = mix(diffuseColor.rgb, shortsColor, shortsMask);
 
-// Detailed 42-subdivision hover & selection highlights
+// Detailed 42-subdivision hover & selection highlights — NEVER highlight private parts / anterior shorts
 float hoverMask = subdivisionMask(uHoveredSubdivision, bodyX, bodyY, bodyZ);
 float selectMask = subdivisionMask(uSelectedSubdivision, bodyX, bodyY, bodyZ);
+float allowHoverOnShorts = (uHoveredSubdivision >= 34.5 && uHoveredSubdivision <= 37.5 && bodyZ < -0.10) ? 1.0 : 0.0;
+float allowSelectOnShorts = (uSelectedSubdivision >= 34.5 && uSelectedSubdivision <= 37.5 && bodyZ < -0.10) ? 1.0 : 0.0;
+hoverMask *= mix(1.0 - shortsMask, 1.0, allowHoverOnShorts);
+selectMask *= mix(1.0 - shortsMask, 1.0, allowSelectOnShorts);
+
 if (uHoveredSubdivision > 0.5 && abs(uHoveredSubdivision - uSelectedSubdivision) > 0.25) {
   diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.76, 0.28, 0.22), hoverMask * 0.34);
 }
@@ -755,12 +790,12 @@ if (uSelectedSubdivision > 0.5) {
       .replace(
         "#include <roughnessmap_fragment>",
         `#include <roughnessmap_fragment>
-float sTop = 0.562 - abs(vBodyData.x) * 0.015 + (1.0 - smoothstep(-0.25, 0.10, vBodyData.z)) * 0.024;
-float sBot = 0.405 + abs(vBodyData.x) * 0.008;
+float sTop = 0.562 - abs(vBodyData.x) * 0.012 + (1.0 - smoothstep(-0.25, 0.10, vBodyData.z)) * 0.022;
+float sBot = 0.408 + abs(vBodyData.x) * 0.006;
 float sMask = (1.0 - smoothstep(sTop - 0.0025, sTop + 0.0025, vBodyData.y))
   * smoothstep(sBot - 0.0025, sBot + 0.0025, vBodyData.y)
   * (1.0 - smoothstep(0.46, 0.49, abs(vBodyData.x)));
-roughnessFactor = mix(roughnessFactor, 0.78, sMask);`
+roughnessFactor = mix(roughnessFactor, 0.84, sMask);`
       );
   };
   material.customProgramCacheKey = () => "muscle-map-detailed-v4";
