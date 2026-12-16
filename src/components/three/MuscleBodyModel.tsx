@@ -651,79 +651,143 @@ float band(float v, float lo, float hi, float f) {
   return smoothstep(lo - f, lo + f, v) * (1.0 - smoothstep(hi - f, hi + f, v));
 }
 
+float armCenterX(float by) {
+  return 0.40 + max(0.0, 0.76 - by) * 1.60;
+}
+
+float legCenterX(float by) {
+  return 0.148 - max(0.0, 0.42 - by) * 0.065;
+}
+
 float subdivisionMask(float id, float bx, float by, float bz) {
   if (id < 0.5) return 0.0;
-  float front = smoothstep(0.02, 0.22, bz);
-  float back = smoothstep(-0.02, -0.22, bz);
-  float torso = 1.0 - smoothstep(0.28, 0.34, bx);
+  float front = smoothstep(0.02, 0.20, bz);
+  float back = smoothstep(-0.02, -0.20, bz);
+  float torso = 1.0 - smoothstep(0.28, 0.33, bx);
 
-  // Chest (1..4)
-  if (id < 1.5) return band(by, 0.768, 0.812, 0.012) * (1.0 - smoothstep(0.24 - abs(by - 0.785)*0.4, 0.28, bx)) * front;
-  if (id < 2.5) return band(by, 0.736, 0.768, 0.010) * (1.0 - smoothstep(0.25, 0.29, bx)) * front;
-  if (id < 3.5) return band(by, 0.710, 0.736, 0.010) * (1.0 - smoothstep(0.23, 0.27, bx)) * front;
-  if (id < 4.5) return band(by, 0.725, 0.780, 0.012) * band(bx, 0.08, 0.23, 0.015) * front;
+  // Chest (1..4) — curved clavicle top, lower pec fold, sternum cleft, deltopectoral groove
+  float pecBottom = 0.712 + pow(max(0.0, bx - 0.08), 1.5) * 0.32;
+  float pecTop = 0.808 - bx * 0.04;
+  float pecOuter = 0.275 - max(0.0, 0.765 - by) * 0.35;
+  float pecShape = smoothstep(0.008, 0.024, bx) * (1.0 - smoothstep(pecOuter - 0.014, pecOuter + 0.008, bx))
+    * smoothstep(pecBottom - 0.010, pecBottom + 0.010, by)
+    * (1.0 - smoothstep(pecTop - 0.010, pecTop + 0.010, by)) * front;
 
-  // Shoulders (5..7) — mutually exclusive Anterior, Lateral, and Posterior heads
-  if (id < 5.5) return band(by, 0.728, 0.818, 0.012) * band(bx, 0.28, 0.48, 0.02) * smoothstep(0.06, 0.16, bz);
-  if (id < 6.5) return band(by, 0.722, 0.822, 0.012) * band(bx, 0.34, 0.58, 0.02) * (1.0 - smoothstep(0.06, 0.16, abs(bz)));
-  if (id < 7.5) return band(by, 0.728, 0.818, 0.012) * band(bx, 0.28, 0.48, 0.02) * smoothstep(-0.06, -0.16, bz);
+  if (id < 1.5) return pecShape * smoothstep(0.762, 0.774, by);
+  if (id < 2.5) return pecShape * band(by, 0.738, 0.768, 0.008);
+  if (id < 3.5) return pecShape * (1.0 - smoothstep(0.732, 0.744, by));
+  if (id < 4.5) return band(by, 0.728, 0.778, 0.010) * band(bx, 0.07, 0.21, 0.012) * front;
+
+  // Shoulders (5..7) — teardrop deltoid cap, mutually exclusive anterior/lateral/posterior (arm Z center ~ -0.06)
+  float deltInner = 0.32 + max(0.0, 0.78 - by) * 0.35;
+  float deltOuter = 0.62 - max(0.0, by - 0.79) * 0.65;
+  float deltCap = band(by, 0.720, 0.822, 0.010) * band(bx, deltInner, deltOuter, 0.016);
+  if (id < 5.5) return deltCap * smoothstep(0.00, 0.10, bz);
+  if (id < 6.5) return deltCap * (1.0 - smoothstep(0.10, 0.24, abs(bz + 0.06)));
+  if (id < 7.5) return deltCap * smoothstep(-0.10, -0.22, bz);
+
+  // Angled arm & forearm local cross-axis coordinate (arm Z center ~ -0.08)
+  float ac = armCenterX(by);
+  float armMask = band(bx, ac - 0.18, ac + 0.18, 0.020);
+  float armFront = smoothstep(-0.20, -0.02, bz);
+  float armBack = smoothstep(-0.04, -0.22, bz);
 
   // Biceps (8..10)
-  if (id < 8.5) return band(by, 0.635, 0.735, 0.014) * band(bx, 0.38, 0.56, 0.02) * smoothstep(-0.02, 0.18, bz);
-  if (id < 9.5) return band(by, 0.635, 0.735, 0.014) * band(bx, 0.31, 0.40, 0.02) * smoothstep(-0.02, 0.18, bz);
-  if (id < 10.5) return band(by, 0.615, 0.678, 0.012) * band(bx, 0.36, 0.56, 0.02) * smoothstep(-0.05, 0.18, bz);
+  if (id < 8.5) return band(by, 0.625, 0.726, 0.012) * band(bx, ac - 0.01, ac + 0.16, 0.018) * armFront;
+  if (id < 9.5) return band(by, 0.625, 0.726, 0.012) * band(bx, ac - 0.15, ac + 0.01, 0.018) * armFront;
+  if (id < 10.5) return band(by, 0.608, 0.675, 0.010) * band(bx, ac + 0.00, ac + 0.16, 0.018) * smoothstep(-0.24, -0.04, bz);
 
   // Triceps (11..13)
-  if (id < 11.5) return band(by, 0.635, 0.735, 0.014) * band(bx, 0.31, 0.41, 0.02) * back;
-  if (id < 12.5) return band(by, 0.640, 0.735, 0.014) * band(bx, 0.39, 0.56, 0.02) * back;
-  if (id < 13.5) return band(by, 0.615, 0.675, 0.012) * band(bx, 0.33, 0.52, 0.02) * back;
+  if (id < 11.5) return band(by, 0.625, 0.726, 0.012) * band(bx, ac - 0.15, ac + 0.01, 0.018) * armBack;
+  if (id < 12.5) return band(by, 0.635, 0.726, 0.012) * band(bx, ac + 0.00, ac + 0.16, 0.018) * armBack;
+  if (id < 13.5) return band(by, 0.608, 0.675, 0.010) * armMask * armBack;
 
-  // Forearms (14..16)
-  if (id < 14.5) return band(by, 0.535, 0.630, 0.014) * band(bx, 0.46, 0.85, 0.025) * smoothstep(-0.15, 0.15, bz);
-  if (id < 15.5) return band(by, 0.420, 0.580, 0.014) * band(bx, 0.48, 0.88, 0.025) * smoothstep(-0.05, 0.18, bz);
-  if (id < 16.5) return band(by, 0.420, 0.585, 0.014) * band(bx, 0.48, 0.88, 0.025) * smoothstep(0.05, -0.18, bz);
+  // Forearms (14..16) — aligned to actual upper/mid forearm (0.495..0.642)
+  if (id < 14.5) return band(by, 0.562, 0.642, 0.012) * band(bx, ac - 0.04, ac + 0.22, 0.020) * smoothstep(-0.45, -0.10, bz);
+  if (id < 15.5) return band(by, 0.495, 0.595, 0.012) * armMask * armFront;
+  if (id < 16.5) return band(by, 0.495, 0.595, 0.012) * armMask * armBack;
 
   // Back (17..23)
-  if (id < 17.5) return band(by, 0.785, 0.848, 0.012) * (1.0 - smoothstep(0.20, 0.26, bx));
-  if (id < 18.5) return band(by, 0.730, 0.785, 0.012) * (1.0 - smoothstep(0.14, 0.19, bx)) * back;
-  if (id < 19.5) return band(by, 0.665, 0.732, 0.012) * (1.0 - smoothstep(0.11, 0.16, bx)) * back;
-  if (id < 20.5) return band(by, 0.565, 0.745, 0.015) * band(bx, 0.07, 0.28, 0.02) * back;
-  if (id < 21.5) return band(by, 0.715, 0.775, 0.012) * band(bx, 0.04, 0.17, 0.015) * back;
-  if (id < 22.5) return band(by, 0.700, 0.760, 0.012) * band(bx, 0.14, 0.27, 0.015) * back;
-  if (id < 23.5) return band(by, 0.555, 0.680, 0.014) * (1.0 - smoothstep(0.08, 0.12, bx)) * back;
+  if (id < 17.5) return band(by, 0.785, 0.848, 0.010) * (1.0 - smoothstep(0.19, 0.25, bx));
+  if (id < 18.5) return band(by, 0.730, 0.785, 0.010) * (1.0 - smoothstep(0.13, 0.18, bx)) * back;
+  if (id < 19.5) return band(by, 0.665, 0.732, 0.010) * (1.0 - smoothstep(0.10, 0.15, bx)) * back;
+  if (id < 20.5) return band(by, 0.575, 0.745, 0.012) * band(bx, 0.06, 0.27, 0.016) * back;
+  if (id < 21.5) return band(by, 0.715, 0.775, 0.010) * band(bx, 0.03, 0.16, 0.012) * back;
+  if (id < 22.5) return band(by, 0.700, 0.760, 0.010) * band(bx, 0.14, 0.26, 0.012) * back;
+  if (id < 23.5) return band(by, 0.570, 0.680, 0.012) * (1.0 - smoothstep(0.07, 0.11, bx)) * back;
 
   // Core (24..27)
-  if (id < 24.5) return band(by, 0.560, 0.710, 0.010) * (1.0 - smoothstep(0.125, 0.16, bx)) * front;
-  if (id < 25.5) return band(by, 0.560, 0.695, 0.010) * band(bx, 0.13, 0.26, 0.018) * smoothstep(-0.05, 0.18, bz);
-  if (id < 26.5) return band(by, 0.530, 0.650, 0.014) * band(bx, 0.11, 0.24, 0.018) * front;
-  if (id < 27.5) return band(by, 0.525, 0.660, 0.014) * torso * front;
+  float abWidth = 0.105 + max(0.0, by - 0.57) * 0.08;
+  if (id < 24.5) return band(by, 0.562, 0.710, 0.008) * smoothstep(0.005, 0.018, bx) * (1.0 - smoothstep(abWidth - 0.010, abWidth + 0.010, bx)) * front;
+  if (id < 25.5) return band(by, 0.562, 0.702, 0.008) * band(bx, abWidth, 0.25, 0.014) * smoothstep(-0.06, 0.16, bz);
+  if (id < 26.5) return band(by, 0.562, 0.655, 0.010) * band(bx, 0.10, 0.23, 0.014) * front;
+  if (id < 27.5) return band(by, 0.562, 0.665, 0.010) * torso * front;
+
+  // Leg centerline coordinate
+  float lc = legCenterX(by);
 
   // Quads (28..31)
-  if (id < 28.5) return band(by, 0.305, 0.485, 0.014) * band(bx, 0.075, 0.175, 0.015) * front;
-  if (id < 29.5) return band(by, 0.295, 0.485, 0.014) * band(bx, 0.16, 0.28, 0.016) * smoothstep(-0.08, 0.15, bz);
-  if (id < 30.5) return band(by, 0.285, 0.365, 0.012) * band(bx, 0.04, 0.155, 0.015) * front;
-  if (id < 31.5) return band(by, 0.305, 0.475, 0.014) * band(bx, 0.07, 0.23, 0.016) * front;
+  if (id < 28.5) return band(by, 0.305, 0.415, 0.010) * band(bx, lc - 0.038, lc + 0.038, 0.012) * front;
+  if (id < 29.5) return band(by, 0.295, 0.415, 0.010) * band(bx, lc + 0.025, lc + 0.125, 0.014) * smoothstep(-0.06, 0.14, bz);
+  if (id < 30.5) return band(by, 0.285, 0.362, 0.010) * band(bx, lc - 0.095, lc - 0.002, 0.012) * front;
+  if (id < 31.5) return band(by, 0.305, 0.415, 0.010) * band(bx, lc - 0.06, lc + 0.08, 0.014) * front;
 
   // Hamstrings (32..34)
-  if (id < 32.5) return band(by, 0.295, 0.480, 0.014) * band(bx, 0.155, 0.27, 0.016) * back;
-  if (id < 33.5) return band(by, 0.295, 0.480, 0.014) * band(bx, 0.095, 0.17, 0.015) * back;
-  if (id < 34.5) return band(by, 0.295, 0.475, 0.014) * band(bx, 0.035, 0.11, 0.014) * back;
+  if (id < 32.5) return band(by, 0.295, 0.415, 0.010) * band(bx, lc + 0.018, lc + 0.115, 0.014) * back;
+  if (id < 33.5) return band(by, 0.295, 0.415, 0.010) * band(bx, lc - 0.032, lc + 0.024, 0.012) * back;
+  if (id < 34.5) return band(by, 0.295, 0.415, 0.010) * band(bx, lc - 0.095, lc - 0.024, 0.012) * back;
 
   // Glutes (35..37)
-  if (id < 35.5) return band(by, 0.465, 0.550, 0.014) * (1.0 - smoothstep(0.21, 0.26, bx)) * back;
-  if (id < 36.5) return band(by, 0.520, 0.570, 0.012) * band(bx, 0.14, 0.27, 0.016) * smoothstep(0.05, -0.20, bz);
-  if (id < 37.5) return band(by, 0.505, 0.560, 0.012) * band(bx, 0.11, 0.24, 0.016) * back;
+  if (id < 35.5) return band(by, 0.455, 0.555, 0.012) * (1.0 - smoothstep(0.20, 0.25, bx)) * back;
+  if (id < 36.5) return band(by, 0.520, 0.575, 0.010) * band(bx, 0.14, 0.26, 0.014) * smoothstep(0.05, -0.20, bz);
+  if (id < 37.5) return band(by, 0.505, 0.562, 0.010) * band(bx, 0.11, 0.23, 0.014) * back;
 
   // Calves (38..40)
-  if (id < 38.5) return band(by, 0.155, 0.275, 0.012) * band(bx, 0.04, 0.145, 0.012) * back;
-  if (id < 39.5) return band(by, 0.155, 0.275, 0.012) * band(bx, 0.135, 0.23, 0.012) * back;
-  if (id < 40.5) return band(by, 0.065, 0.185, 0.012) * band(bx, 0.05, 0.22, 0.015) * back;
+  if (id < 38.5) return band(by, 0.160, 0.275, 0.010) * band(bx, lc - 0.075, lc + 0.005, 0.010) * back;
+  if (id < 39.5) return band(by, 0.160, 0.275, 0.010) * band(bx, lc - 0.005, lc + 0.085, 0.010) * back;
+  if (id < 40.5) return band(by, 0.068, 0.185, 0.010) * band(bx, lc - 0.075, lc + 0.085, 0.012) * back;
 
   // Lower leg anterior & Adductors (41..42)
-  if (id < 41.5) return band(by, 0.075, 0.270, 0.012) * band(bx, 0.06, 0.21, 0.015) * smoothstep(0.05, 0.25, bz);
-  if (id < 42.5) return band(by, 0.345, 0.485, 0.014) * (1.0 - smoothstep(0.085, 0.12, bx));
+  if (id < 41.5) return band(by, 0.075, 0.270, 0.010) * band(bx, lc - 0.055, lc + 0.065, 0.012) * smoothstep(0.04, 0.22, bz);
+  if (id < 42.5) return band(by, 0.340, 0.408, 0.010) * band(bx, 0.03, lc - 0.038, 0.010);
 
   return 0.0;
+}
+
+// Procedural anatomical striated muscle-fiber color
+vec3 muscleTissueColor(float id, float mask, float bx, float by, float bz, float cavityAO) {
+  float coord = 0.0;
+  if (id < 4.5) {
+    // Chest: fan radiating from sternum/clavicle toward shoulder
+    coord = atan(by - 0.755, bx - 0.01) * 26.0 + bx * 18.0;
+  } else if (id < 7.5) {
+    // Deltoids: converging downward toward deltoid tuberosity
+    coord = atan(bx - 0.36, 0.84 - by) * 32.0;
+  } else if (id >= 23.5 && id < 24.5) {
+    // Rectus abdominis: vertical fibers
+    coord = bx * 260.0;
+  } else if (id >= 16.5 && id < 27.5) {
+    // Back / Obliques: diagonal fibers
+    coord = (bx * 0.7 + by * 0.7) * 220.0;
+  } else {
+    // Limbs (Biceps, Triceps, Forearms, Quads, Hamstrings, Calves): longitudinal fibers
+    coord = (bx * 0.92 + bz * 0.38) * 240.0;
+  }
+
+  float majorBundles = 0.5 + 0.5 * sin(coord + sin(by * 45.0) * 0.8);
+  float fineFibers = 0.5 + 0.5 * sin(coord * 3.1 + by * 28.0);
+  float striation = mix(majorBundles, fineFibers, 0.42);
+
+  vec3 deepBelly = vec3(0.32, 0.025, 0.025);
+  vec3 brightFiber = vec3(0.76, 0.095, 0.078);
+  vec3 fasciaEdge = vec3(0.82, 0.46, 0.42);
+
+  vec3 muscleCol = mix(deepBelly, brightFiber, striation);
+  // Subtle pale fascial/tendon sheath near muscle insertion borders
+  float edgeBand = smoothstep(0.12, 0.48, mask) * (1.0 - smoothstep(0.48, 0.88, mask));
+  muscleCol = mix(muscleCol, fasciaEdge, edgeBand * 0.32);
+
+  return muscleCol * cavityAO;
 }`
       )
       .replace(
@@ -781,10 +845,12 @@ hoverMask *= mix(1.0 - shortsMask, 1.0, allowHoverOnShorts);
 selectMask *= mix(1.0 - shortsMask, 1.0, allowSelectOnShorts);
 
 if (uHoveredSubdivision > 0.5 && abs(uHoveredSubdivision - uSelectedSubdivision) > 0.25) {
-  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.76, 0.28, 0.22), hoverMask * 0.34);
+  vec3 hoverMuscle = muscleTissueColor(uHoveredSubdivision, hoverMask, bodyX, bodyY, bodyZ, clayAO);
+  diffuseColor.rgb = mix(diffuseColor.rgb, hoverMuscle, hoverMask * 0.48);
 }
 if (uSelectedSubdivision > 0.5) {
-  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.72, 0.17, 0.13), selectMask * 0.80);
+  vec3 selectMuscle = muscleTissueColor(uSelectedSubdivision, selectMask, bodyX, bodyY, bodyZ, clayAO);
+  diffuseColor.rgb = mix(diffuseColor.rgb, selectMuscle, selectMask * 0.94);
 }`
       )
       .replace(
@@ -795,10 +861,14 @@ float sBot = 0.408 + abs(vBodyData.x) * 0.006;
 float sMask = (1.0 - smoothstep(sTop - 0.0025, sTop + 0.0025, vBodyData.y))
   * smoothstep(sBot - 0.0025, sBot + 0.0025, vBodyData.y)
   * (1.0 - smoothstep(0.46, 0.49, abs(vBodyData.x)));
-roughnessFactor = mix(roughnessFactor, 0.84, sMask);`
+roughnessFactor = mix(roughnessFactor, 0.84, sMask);
+float selMuscleMask = subdivisionMask(uSelectedSubdivision, abs(vBodyData.x), vBodyData.y, vBodyData.z);
+float allowSelR = (uSelectedSubdivision >= 34.5 && uSelectedSubdivision <= 37.5 && vBodyData.z < -0.10) ? 1.0 : 0.0;
+selMuscleMask *= mix(1.0 - sMask, 1.0, allowSelR);
+roughnessFactor = mix(roughnessFactor, 0.30, selMuscleMask * step(0.5, uSelectedSubdivision));`
       );
   };
-  material.customProgramCacheKey = () => "muscle-map-detailed-v4";
+  material.customProgramCacheKey = () => "muscle-map-fiber-v5";
 
   for (const e of entries) {
     const bodyData = new Float32Array(e.vertexCount * 4);
