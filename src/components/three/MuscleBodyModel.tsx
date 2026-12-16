@@ -5,26 +5,66 @@ import { Center, useGLTF } from "@react-three/drei";
 import { ThreeEvent } from "@react-three/fiber";
 import * as THREE from "three";
 import { ANATOMY_MANIFEST, findSubdivisionById } from "@/data/anatomyManifest";
-import { classifyMuscleRegion } from "@/lib/muscleRegions";
+import { classifyMuscleSubdivision } from "@/lib/muscleRegions";
 
 const MODEL_PATH = "/models/human-body.glb";
-// Studio clay neutral medium-grey (renders with ~#c6 highlights, ~#8e midtones, ~#36 shadows under ACES)
-const BASE_COLOR = new THREE.Color("#727479");
+const BASE_COLOR = new THREE.Color("#7c7e83");
 
-const REGION_UNIFORMS: Record<string, number> = {
-  chest: 1,
-  shoulders: 2,
-  biceps: 3,
-  triceps: 4,
-  forearms: 5,
-  back: 6,
-  core: 7,
-  quads: 8,
-  hamstrings: 9,
-  glutes: 10,
-  calves: 11,
-  lower_leg: 12,
-  adductors: 13,
+const SUBDIVISION_UNIFORMS: Record<string, number> = {
+  // Chest (1..4)
+  pec_major_clavicular: 1,
+  pec_major_sternocostal: 2,
+  pec_major_abdominal: 3,
+  pec_minor: 4,
+  // Shoulders (5..7)
+  deltoid_anterior: 5,
+  deltoid_lateral: 6,
+  deltoid_posterior: 7,
+  // Biceps (8..10)
+  biceps_long_head: 8,
+  biceps_short_head: 9,
+  brachialis: 10,
+  // Triceps (11..13)
+  triceps_long_head: 11,
+  triceps_lateral_head: 12,
+  triceps_medial_head: 13,
+  // Forearms (14..16)
+  brachioradialis: 14,
+  forearm_flexors: 15,
+  forearm_extensors: 16,
+  // Back (17..23)
+  trapezius_upper: 17,
+  trapezius_middle: 18,
+  trapezius_lower: 19,
+  latissimus_dorsi: 20,
+  rhomboids: 21,
+  teres_major_minor: 22,
+  erector_spinae: 23,
+  // Core (24..27)
+  rectus_abdominis: 24,
+  external_oblique: 25,
+  internal_oblique: 26,
+  transversus_abdominis: 27,
+  // Quads (28..31)
+  rectus_femoris: 28,
+  vastus_lateralis: 29,
+  vastus_medialis: 30,
+  vastus_intermedius: 31,
+  // Hamstrings (32..34)
+  biceps_femoris: 32,
+  semitendinosus: 33,
+  semimembranosus: 34,
+  // Glutes (35..37)
+  gluteus_maximus: 35,
+  gluteus_medius: 36,
+  gluteus_minimus: 37,
+  // Calves (38..40)
+  gastrocnemius_medial: 38,
+  gastrocnemius_lateral: 39,
+  soleus: 40,
+  // Lower leg & Adductors (41..42)
+  tibialis_anterior: 41,
+  adductor_group: 42,
 };
 
 export interface MuscleTargetInfo {
@@ -39,7 +79,8 @@ interface PreparedBody {
   scene: THREE.Group;
   meshes: THREE.Mesh[];
   material: THREE.MeshStandardMaterial;
-  selectionUniform: { value: number };
+  selectedUniform: { value: number };
+  hoveredUniform: { value: number };
   scale: number;
   bounds: THREE.Box3;
 }
@@ -51,10 +92,6 @@ interface MeshEntry {
   vertexCount: number;
 }
 
-/**
- * Builds a globally welded vertex graph across all mesh chunks in the GLB
- * so Laplacian smoothing and cavity computation never tear or crease at chunk seams.
- */
 function buildWeldedGraph(entries: MeshEntry[]) {
   let totalVertices = 0;
   for (const e of entries) totalVertices += e.vertexCount;
@@ -68,9 +105,9 @@ function buildWeldedGraph(entries: MeshEntry[]) {
     for (let i = 0; i < e.vertexCount; i++) {
       world.fromBufferAttribute(e.position, i);
       e.mesh.localToWorld(world);
-      const kx = Math.round(world.x * 2000);
-      const ky = Math.round(world.y * 2000);
-      const kz = Math.round(world.z * 2000);
+      const kx = Math.round(world.x * 800);
+      const ky = Math.round(world.y * 800);
+      const kz = Math.round(world.z * 800);
       const key = `${kx},${ky},${kz}`;
       let wid = keyToWelded.get(key);
       if (wid === undefined) {
@@ -186,14 +223,13 @@ function smoothWeldedPositions(
   }
 }
 
-function computeWeldedCavity(
+function computeWeldedNormalsAndCavity(
   entries: MeshEntry[],
   weldedCount: number,
   weldedPos: Float32Array,
   vertexToWelded: Int32Array,
   adjacency: Int32Array[]
-): Float32Array {
-  // Average world normals per welded vertex
+) {
   const weldedNorm = new Float32Array(weldedCount * 3);
   const norm = new THREE.Vector3();
   const normalMatrix = new THREE.Matrix3();
@@ -220,7 +256,29 @@ function computeWeldedCavity(
     weldedNorm[o + 2] /= len;
   }
 
-  // Write averaged smooth welded normals back to all mesh vertices so chunk seams are invisible
+  // Gentle 2-pass normal smoothing eliminates single-vertex specular glints on seams
+  const normTmp = new Float32Array(weldedNorm.length);
+  for (let pass = 0; pass < 2; pass++) {
+    for (let i = 0; i < weldedCount; i++) {
+      const o = i * 3;
+      const neighbors = adjacency[i];
+      let nx = weldedNorm[o] * 3;
+      let ny = weldedNorm[o + 1] * 3;
+      let nz = weldedNorm[o + 2] * 3;
+      for (let j = 0; j < neighbors.length; j++) {
+        const nb = neighbors[j] * 3;
+        nx += weldedNorm[nb];
+        ny += weldedNorm[nb + 1];
+        nz += weldedNorm[nb + 2];
+      }
+      const len = Math.hypot(nx, ny, nz) || 1;
+      normTmp[o] = nx / len;
+      normTmp[o + 1] = ny / len;
+      normTmp[o + 2] = nz / len;
+    }
+    weldedNorm.set(normTmp);
+  }
+
   const invNormalMatrix = new THREE.Matrix3();
   for (const e of entries) {
     const nAttr = e.mesh.geometry.getAttribute("normal") as THREE.BufferAttribute;
@@ -264,11 +322,9 @@ function computeWeldedCavity(
       sumDot += (dx * nx + dy * ny + dz * nz) / len;
     }
     const meanCurv = sumDot / neighbors.length;
-    // Gentle clamping so only true anatomical creases darken softly
     cavity[i] = THREE.MathUtils.clamp(0.5 + meanCurv * 1.15, 0, 1);
   }
 
-  // 4 smoothing passes for silky, noise-free clay ambient occlusion
   let src = cavity;
   let dst = smoothed;
   for (let iter = 0; iter < 4; iter++) {
@@ -289,7 +345,7 @@ function computeWeldedCavity(
     dst = tmp;
   }
 
-  return src;
+  return { weldedNorm, weldedCavity: src };
 }
 
 function prepareBody(source: THREE.Group): PreparedBody {
@@ -331,13 +387,11 @@ function prepareBody(source: THREE.Group): PreparedBody {
     vertexOffset += position.count;
   });
 
-  // Build globally welded vertex graph across all 5 mesh chunks
   const { weldedCount, weldedPos, vertexToWelded, adjacency } =
     buildWeldedGraph(entries);
 
   const smoothWeights = new Float32Array(weldedCount);
 
-  // 1. Pre-compute smoothing weights for head/face/ears and shorts/pelvis area
   for (let i = 0; i < weldedCount; i++) {
     const o = i * 3;
     const wx = weldedPos[o];
@@ -346,12 +400,11 @@ function prepareBody(source: THREE.Group): PreparedBody {
     const ny = (wy - originalBounds.min.y) / spanY;
     const absNx = Math.abs(wx) / halfWidth;
 
-    // Smooth entire head (melts facial features & ears cleanly into mannequin head)
+    // 1. Smooth entire head & tuck ears into clean mannequin oval
     if (ny > 0.878) {
       const headFade = THREE.MathUtils.smoothstep(ny, 0.878, 0.90);
       smoothWeights[i] = Math.max(smoothWeights[i], 1.0 * headFade);
 
-      // Strongly tuck ears inward so head silhouette is a clean earless oval
       const earY = 1 - Math.min(1, Math.abs(ny - 0.924) / 0.036);
       const earZ = 1 - Math.min(1, Math.abs(wz + 0.005) / 0.075);
       if (earY > 0 && earZ > 0 && absNx > 0.098) {
@@ -361,18 +414,17 @@ function prepareBody(source: THREE.Group): PreparedBody {
       }
     }
 
-    // Smooth out sculpted brief seams in pelvis/groin/upper-thigh
-    if (ny >= 0.425 && ny <= 0.568 && absNx < 0.43) {
-      const topFade = 1 - THREE.MathUtils.smoothstep(ny, 0.55, 0.568);
+    // 2. Smooth out sculpted brief seams in pelvis/groin/upper-thigh (higher at back waistband)
+    if (ny >= 0.425 && ny <= 0.582 && absNx < 0.43) {
+      const topFade = 1 - THREE.MathUtils.smoothstep(ny, 0.562, 0.582);
       const botFade = THREE.MathUtils.smoothstep(ny, 0.425, 0.445);
       smoothWeights[i] = Math.max(smoothWeights[i], 1.0 * topFade * botFade);
     }
   }
 
-  // 2. Smooth across welded graph BEFORE ellipsoid face blend so no triangle ever folds
   smoothWeldedPositions(weldedPos, adjacency, smoothWeights, 22, 0.62);
 
-  // 3. Blend front face cleanly toward smooth featureless mannequin ellipsoid, then polish
+  // 3. Blend front face toward featureless mannequin ellipsoid + smooth chin transition
   const faceFinishWeights = new Float32Array(weldedCount);
   for (let i = 0; i < weldedCount; i++) {
     const o = i * 3;
@@ -401,11 +453,12 @@ function prepareBody(source: THREE.Group): PreparedBody {
   }
   smoothWeldedPositions(weldedPos, adjacency, faceFinishWeights, 10, 0.58);
 
-  // 4. Apply relaxed A-pose to arms (~30 deg, matching reference image)
+  // 4. Relaxed A-pose (~22 deg, closer to torso like reference image) & straighter feet
   for (let i = 0; i < weldedCount; i++) {
     const o = i * 3;
     const wx = weldedPos[o];
     const wy = weldedPos[o + 1];
+    const wz = weldedPos[o + 2];
     const ny = (wy - originalBounds.min.y) / spanY;
     const side = Math.sign(wx);
     const armDistance = Math.abs(wx) - shoulderX;
@@ -416,7 +469,7 @@ function prepareBody(source: THREE.Group): PreparedBody {
         1
       );
       const blend = blendT * blendT * (3 - 2 * blendT);
-      const angle = -side * 0.31 * blend;
+      const angle = -side * 0.40 * blend;
       const dx = wx - side * shoulderX;
       const dy = wy - shoulderY;
       const cosine = Math.cos(angle);
@@ -424,9 +477,22 @@ function prepareBody(source: THREE.Group): PreparedBody {
       weldedPos[o] = side * shoulderX + dx * cosine - dy * sine;
       weldedPos[o + 1] = shoulderY + dx * sine + dy * cosine;
     }
+
+    // Slightly straighten outward foot splay toward front
+    if (ny < 0.065 && side !== 0) {
+      const footFade = 1 - THREE.MathUtils.smoothstep(ny, 0.025, 0.065);
+      const ankleX = side * halfWidth * 0.14;
+      const footAngle = side * 0.14 * footFade;
+      const fx = wx - ankleX;
+      const fz = wz;
+      const cosF = Math.cos(footAngle);
+      const sinF = Math.sin(footAngle);
+      weldedPos[o] = ankleX + fx * cosF - fz * sinF;
+      weldedPos[o + 2] = fx * sinF + fz * cosF;
+    }
   }
 
-  // Write welded world positions back into each mesh's local space & recompute normals
+  // Write posed positions & compute initial normals before shorts physical thickness
   const world = new THREE.Vector3();
   const meshes: THREE.Mesh[] = [];
   for (const e of entries) {
@@ -438,8 +504,69 @@ function prepareBody(source: THREE.Group): PreparedBody {
     }
     e.position.needsUpdate = true;
     e.mesh.geometry.computeVertexNormals();
-    e.mesh.geometry.computeBoundingBox();
     meshes.push(e.mesh);
+  }
+
+  scene.updateMatrixWorld(true);
+  const preBounds = new THREE.Box3().setFromObject(scene);
+  const preSize = preBounds.getSize(new THREE.Vector3());
+  const preHalfWidth =
+    Math.max(Math.abs(preBounds.min.x), Math.abs(preBounds.max.x)) || 1;
+  const preHalfDepth =
+    Math.max(Math.abs(preBounds.min.z), Math.abs(preBounds.max.z)) || 1;
+  const preSpanY = preSize.y || 1;
+
+  // Compute welded normals for physical shorts inflation
+  const { weldedNorm: preNorm } = computeWeldedNormalsAndCavity(
+    entries,
+    weldedCount,
+    weldedPos,
+    vertexToWelded,
+    adjacency
+  );
+
+  // 5. Give compression shorts real 3D physical thickness (waistband + leg hem relief)
+  const thicknessScale = preSpanY * 0.0014;
+  for (let i = 0; i < weldedCount; i++) {
+    const o = i * 3;
+    const wx = weldedPos[o];
+    const wy = weldedPos[o + 1];
+    const wz = weldedPos[o + 2];
+    const bodyX = Math.abs(wx) / preHalfWidth;
+    const bodyY = (wy - preBounds.min.y) / preSpanY;
+    const bodyZ = wz / preHalfDepth;
+
+    const shortsTop = 0.562 - bodyX * 0.015 + (1 - THREE.MathUtils.smoothstep(bodyZ, -0.25, 0.10)) * 0.024;
+    const shortsBottom = 0.405 + bodyX * 0.008;
+    const inX = 1 - THREE.MathUtils.smoothstep(bodyX, 0.41, 0.44);
+    const topMask = 1 - THREE.MathUtils.smoothstep(bodyY, shortsTop - 0.003, shortsTop + 0.003);
+    const botMask = THREE.MathUtils.smoothstep(bodyY, shortsBottom - 0.003, shortsBottom + 0.003);
+    const mask = topMask * botMask * inX;
+
+    if (mask > 0.001) {
+      const waistbandBoost =
+        THREE.MathUtils.smoothstep(bodyY, shortsTop - 0.016, shortsTop - 0.010) *
+        (1 - THREE.MathUtils.smoothstep(bodyY, shortsTop - 0.003, shortsTop + 0.001));
+      const hemBoost =
+        THREE.MathUtils.smoothstep(bodyY, shortsBottom + 0.002, shortsBottom + 0.006) *
+        (1 - THREE.MathUtils.smoothstep(bodyY, shortsBottom + 0.012, shortsBottom + 0.016));
+      const offset = thicknessScale * mask * (1.0 + 0.6 * Math.max(waistbandBoost, hemBoost));
+      weldedPos[o] += preNorm[o] * offset;
+      weldedPos[o + 1] += preNorm[o + 1] * offset;
+      weldedPos[o + 2] += preNorm[o + 2] * offset;
+    }
+  }
+
+  for (const e of entries) {
+    for (let i = 0; i < e.vertexCount; i++) {
+      const wid = vertexToWelded[e.vertexOffset + i] * 3;
+      world.set(weldedPos[wid], weldedPos[wid + 1], weldedPos[wid + 2]);
+      e.mesh.worldToLocal(world);
+      e.position.setXYZ(i, world.x, world.y, world.z);
+    }
+    e.position.needsUpdate = true;
+    e.mesh.geometry.computeVertexNormals();
+    e.mesh.geometry.computeBoundingBox();
   }
 
   scene.updateMatrixWorld(true);
@@ -451,8 +578,7 @@ function prepareBody(source: THREE.Group): PreparedBody {
     Math.max(Math.abs(bounds.min.z), Math.abs(bounds.max.z)) || 1;
   const spanYAfter = size.y || 1;
 
-  // Compute smooth welded normals + clay cavity AO across all 5 chunks
-  const weldedCavity = computeWeldedCavity(
+  const { weldedCavity } = computeWeldedNormalsAndCavity(
     entries,
     weldedCount,
     weldedPos,
@@ -460,16 +586,19 @@ function prepareBody(source: THREE.Group): PreparedBody {
     adjacency
   );
 
-  const selectionUniform = { value: 0 };
+  const selectedUniform = { value: 0 };
+  const hoveredUniform = { value: 0 };
   const material = new THREE.MeshStandardMaterial({
     color: BASE_COLOR,
-    roughness: 0.50,
+    roughness: 0.48,
     metalness: 0.03,
-    envMapIntensity: 0.16,
+    envMapIntensity: 0.22,
   });
 
   material.onBeforeCompile = (shader) => {
-    shader.uniforms.uSelectedRegion = selectionUniform;
+    shader.uniforms.uSelectedSubdivision = selectedUniform;
+    shader.uniforms.uHoveredSubdivision = hoveredUniform;
+
     shader.vertexShader = shader.vertexShader
       .replace(
         "#include <common>",
@@ -490,75 +619,152 @@ vCavity = aCavity;`
       .replace(
         "#include <common>",
         `#include <common>
-uniform float uSelectedRegion;
+uniform float uSelectedSubdivision;
+uniform float uHoveredSubdivision;
 varying vec4 vBodyData;
-varying float vCavity;`
+varying float vCavity;
+
+float band(float v, float lo, float hi, float f) {
+  return smoothstep(lo - f, lo + f, v) * (1.0 - smoothstep(hi - f, hi + f, v));
+}
+
+float subdivisionMask(float id, float bx, float by, float bz) {
+  if (id < 0.5) return 0.0;
+  float front = smoothstep(0.02, 0.22, bz);
+  float back = smoothstep(-0.02, -0.22, bz);
+  float torso = 1.0 - smoothstep(0.28, 0.34, bx);
+
+  // Chest (1..4)
+  if (id < 1.5) return band(by, 0.768, 0.812, 0.012) * (1.0 - smoothstep(0.24 - abs(by - 0.785)*0.4, 0.28, bx)) * front;
+  if (id < 2.5) return band(by, 0.736, 0.768, 0.010) * (1.0 - smoothstep(0.25, 0.29, bx)) * front;
+  if (id < 3.5) return band(by, 0.710, 0.736, 0.010) * (1.0 - smoothstep(0.23, 0.27, bx)) * front;
+  if (id < 4.5) return band(by, 0.725, 0.780, 0.012) * band(bx, 0.08, 0.23, 0.015) * front;
+
+  // Shoulders (5..7)
+  if (id < 5.5) return band(by, 0.730, 0.822, 0.012) * band(bx, 0.24, 0.38, 0.02) * smoothstep(0.08, 0.28, bz);
+  if (id < 6.5) return band(by, 0.728, 0.825, 0.012) * band(bx, 0.26, 0.40, 0.02) * (1.0 - smoothstep(0.18, 0.35, abs(bz)));
+  if (id < 7.5) return band(by, 0.730, 0.822, 0.012) * band(bx, 0.24, 0.38, 0.02) * smoothstep(-0.08, -0.28, bz);
+
+  // Biceps (8..10)
+  if (id < 8.5) return band(by, 0.640, 0.755, 0.014) * band(bx, 0.38, 0.56, 0.02) * smoothstep(0.0, 0.22, bz);
+  if (id < 9.5) return band(by, 0.640, 0.755, 0.014) * band(bx, 0.31, 0.40, 0.02) * smoothstep(0.0, 0.22, bz);
+  if (id < 10.5) return band(by, 0.615, 0.678, 0.012) * band(bx, 0.36, 0.56, 0.02) * smoothstep(-0.05, 0.18, bz);
+
+  // Triceps (11..13)
+  if (id < 11.5) return band(by, 0.640, 0.755, 0.014) * band(bx, 0.31, 0.41, 0.02) * back;
+  if (id < 12.5) return band(by, 0.650, 0.755, 0.014) * band(bx, 0.39, 0.56, 0.02) * back;
+  if (id < 13.5) return band(by, 0.615, 0.675, 0.012) * band(bx, 0.33, 0.52, 0.02) * back;
+
+  // Forearms (14..16)
+  if (id < 14.5) return band(by, 0.545, 0.630, 0.014) * band(bx, 0.40, 0.68, 0.025) * smoothstep(-0.15, 0.15, bz);
+  if (id < 15.5) return band(by, 0.440, 0.580, 0.014) * band(bx, 0.42, 0.72, 0.025) * smoothstep(-0.05, 0.18, bz);
+  if (id < 16.5) return band(by, 0.440, 0.585, 0.014) * band(bx, 0.42, 0.72, 0.025) * smoothstep(0.05, -0.18, bz);
+
+  // Back (17..23)
+  if (id < 17.5) return band(by, 0.785, 0.848, 0.012) * (1.0 - smoothstep(0.20, 0.26, bx));
+  if (id < 18.5) return band(by, 0.730, 0.785, 0.012) * (1.0 - smoothstep(0.14, 0.19, bx)) * back;
+  if (id < 19.5) return band(by, 0.665, 0.732, 0.012) * (1.0 - smoothstep(0.11, 0.16, bx)) * back;
+  if (id < 20.5) return band(by, 0.565, 0.745, 0.015) * band(bx, 0.07, 0.28, 0.02) * back;
+  if (id < 21.5) return band(by, 0.715, 0.775, 0.012) * band(bx, 0.04, 0.17, 0.015) * back;
+  if (id < 22.5) return band(by, 0.700, 0.760, 0.012) * band(bx, 0.14, 0.27, 0.015) * back;
+  if (id < 23.5) return band(by, 0.555, 0.680, 0.014) * (1.0 - smoothstep(0.08, 0.12, bx)) * back;
+
+  // Core (24..27)
+  if (id < 24.5) return band(by, 0.560, 0.710, 0.010) * (1.0 - smoothstep(0.125, 0.16, bx)) * front;
+  if (id < 25.5) return band(by, 0.560, 0.695, 0.010) * band(bx, 0.13, 0.26, 0.018) * smoothstep(-0.05, 0.18, bz);
+  if (id < 26.5) return band(by, 0.530, 0.650, 0.014) * band(bx, 0.11, 0.24, 0.018) * front;
+  if (id < 27.5) return band(by, 0.525, 0.660, 0.014) * torso * front;
+
+  // Quads (28..31)
+  if (id < 28.5) return band(by, 0.305, 0.485, 0.014) * band(bx, 0.075, 0.175, 0.015) * front;
+  if (id < 29.5) return band(by, 0.295, 0.485, 0.014) * band(bx, 0.16, 0.28, 0.016) * smoothstep(-0.08, 0.15, bz);
+  if (id < 30.5) return band(by, 0.285, 0.365, 0.012) * band(bx, 0.04, 0.155, 0.015) * front;
+  if (id < 31.5) return band(by, 0.305, 0.475, 0.014) * band(bx, 0.07, 0.23, 0.016) * front;
+
+  // Hamstrings (32..34)
+  if (id < 32.5) return band(by, 0.295, 0.480, 0.014) * band(bx, 0.155, 0.27, 0.016) * back;
+  if (id < 33.5) return band(by, 0.295, 0.480, 0.014) * band(bx, 0.095, 0.17, 0.015) * back;
+  if (id < 34.5) return band(by, 0.295, 0.475, 0.014) * band(bx, 0.035, 0.11, 0.014) * back;
+
+  // Glutes (35..37)
+  if (id < 35.5) return band(by, 0.465, 0.550, 0.014) * (1.0 - smoothstep(0.21, 0.26, bx)) * back;
+  if (id < 36.5) return band(by, 0.520, 0.570, 0.012) * band(bx, 0.14, 0.27, 0.016) * smoothstep(0.05, -0.20, bz);
+  if (id < 37.5) return band(by, 0.505, 0.560, 0.012) * band(bx, 0.11, 0.24, 0.016) * back;
+
+  // Calves (38..40)
+  if (id < 38.5) return band(by, 0.155, 0.275, 0.012) * band(bx, 0.04, 0.145, 0.012) * back;
+  if (id < 39.5) return band(by, 0.155, 0.275, 0.012) * band(bx, 0.135, 0.23, 0.012) * back;
+  if (id < 40.5) return band(by, 0.065, 0.185, 0.012) * band(bx, 0.05, 0.22, 0.015) * back;
+
+  // Lower leg anterior & Adductors (41..42)
+  if (id < 41.5) return band(by, 0.075, 0.270, 0.012) * band(bx, 0.06, 0.21, 0.015) * smoothstep(0.05, 0.25, bz);
+  if (id < 42.5) return band(by, 0.345, 0.485, 0.014) * (1.0 - smoothstep(0.085, 0.12, bx));
+
+  return 0.0;
+}`
       )
       .replace(
         "#include <color_fragment>",
         `#include <color_fragment>
 float bodyX = abs(vBodyData.x);
 float bodyY = vBodyData.y;
+float bodyZ = vBodyData.z;
 
 // Soft ZBrush-style clay cavity darkening in anatomical grooves
-float clayAO = mix(1.04, 0.56, smoothstep(0.47, 0.78, vCavity));
+float clayAO = mix(1.04, 0.55, smoothstep(0.47, 0.78, vCavity));
 diffuseColor.rgb *= clayAO;
 
-// Compression shorts: clean waistband below navel down to mid-upper thigh
-float shortsTop = 0.562 - bodyX * 0.015;
+// Compression shorts: clean waistband below navel down to mid-upper thigh (covers rear waistband cleanly)
+float shortsTop = 0.562 - bodyX * 0.015 + (1.0 - smoothstep(-0.25, 0.10, bodyZ)) * 0.024;
 float shortsBottom = 0.405 + bodyX * 0.008;
-float inShortsX = 1.0 - smoothstep(0.415, 0.435, bodyX);
+float inShortsX = 1.0 - smoothstep(0.41, 0.44, bodyX);
 float shortsMask = (1.0 - smoothstep(shortsTop - 0.0025, shortsTop + 0.0025, bodyY))
   * smoothstep(shortsBottom - 0.0025, shortsBottom + 0.0025, bodyY)
   * inShortsX;
 
-// Waistband & leg hem subtle stitched bands
-float waistband = smoothstep(shortsTop - 0.015, shortsTop - 0.012, bodyY)
+float waistband = smoothstep(shortsTop - 0.016, shortsTop - 0.012, bodyY)
   * (1.0 - smoothstep(shortsTop - 0.002, shortsTop + 0.001, bodyY));
 float hem = smoothstep(shortsBottom + 0.002, shortsBottom + 0.005, bodyY)
   * (1.0 - smoothstep(shortsBottom + 0.012, shortsBottom + 0.015, bodyY));
 float seamLine = max(
-  smoothstep(shortsTop - 0.016, shortsTop - 0.014, bodyY) * (1.0 - smoothstep(shortsTop - 0.014, shortsTop - 0.012, bodyY)),
+  smoothstep(shortsTop - 0.017, shortsTop - 0.015, bodyY) * (1.0 - smoothstep(shortsTop - 0.015, shortsTop - 0.013, bodyY)),
   smoothstep(shortsBottom + 0.012, shortsBottom + 0.014, bodyY) * (1.0 - smoothstep(shortsBottom + 0.014, shortsBottom + 0.016, bodyY))
 );
 
 // Subtle contact shadow right above waistband & below leg hem
-float contactAO = (1.0 - 0.14 * smoothstep(shortsTop + 0.008, shortsTop, bodyY) * step(shortsTop, bodyY) * inShortsX)
-  * (1.0 - 0.16 * smoothstep(shortsBottom - 0.008, shortsBottom, bodyY) * step(bodyY, shortsBottom) * inShortsX);
+float contactAO = (1.0 - 0.16 * smoothstep(shortsTop + 0.009, shortsTop, bodyY) * step(shortsTop, bodyY) * inShortsX)
+  * (1.0 - 0.18 * smoothstep(shortsBottom - 0.009, shortsBottom, bodyY) * step(bodyY, shortsBottom) * inShortsX);
 diffuseColor.rgb *= contactAO;
 
 float shortsCavity = mix(1.04, 0.78, smoothstep(0.48, 0.78, vCavity));
-vec3 shortsBase = vec3(0.015, 0.016, 0.018) * shortsCavity;
-vec3 shortsBand = vec3(0.025, 0.027, 0.030);
+vec3 shortsBase = vec3(0.017, 0.018, 0.021) * shortsCavity;
+vec3 shortsBand = vec3(0.028, 0.030, 0.034);
 vec3 shortsColor = mix(shortsBase, shortsBand, max(waistband, hem) * 0.65);
 shortsColor = mix(shortsColor, vec3(0.008, 0.009, 0.010), seamLine * 0.75);
 diffuseColor.rgb = mix(diffuseColor.rgb, shortsColor, shortsMask);
 
-// Selected muscle highlight
-float selectedMask = 1.0 - smoothstep(0.25, 0.70, abs(vBodyData.w - uSelectedRegion));
-if (abs(uSelectedRegion - 1.0) < 0.25) {
-  float chestWidth = 0.40 - abs(bodyY - 0.755) * 0.55;
-  float chestHeight = smoothstep(0.70, 0.73, bodyY)
-    * (1.0 - smoothstep(0.80, 0.83, bodyY));
-  float chestFront = smoothstep(0.10, 0.34, vBodyData.z);
-  selectedMask = chestHeight * (1.0 - smoothstep(chestWidth - 0.02, chestWidth + 0.015, bodyX)) * chestFront;
+// Detailed 42-subdivision hover & selection highlights
+float hoverMask = subdivisionMask(uHoveredSubdivision, bodyX, bodyY, bodyZ);
+float selectMask = subdivisionMask(uSelectedSubdivision, bodyX, bodyY, bodyZ);
+if (uHoveredSubdivision > 0.5 && abs(uHoveredSubdivision - uSelectedSubdivision) > 0.25) {
+  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.76, 0.28, 0.22), hoverMask * 0.34);
 }
-if (uSelectedRegion > 0.5) {
-  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.68, 0.19, 0.15), selectedMask * 0.78);
+if (uSelectedSubdivision > 0.5) {
+  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.72, 0.17, 0.13), selectMask * 0.80);
 }`
       )
       .replace(
         "#include <roughnessmap_fragment>",
         `#include <roughnessmap_fragment>
-float sTop = 0.562 - abs(vBodyData.x) * 0.015;
+float sTop = 0.562 - abs(vBodyData.x) * 0.015 + (1.0 - smoothstep(-0.25, 0.10, vBodyData.z)) * 0.024;
 float sBot = 0.405 + abs(vBodyData.x) * 0.008;
 float sMask = (1.0 - smoothstep(sTop - 0.0025, sTop + 0.0025, vBodyData.y))
   * smoothstep(sBot - 0.0025, sBot + 0.0025, vBodyData.y)
-  * (1.0 - smoothstep(0.415, 0.435, abs(vBodyData.x)));
-roughnessFactor = mix(roughnessFactor, 0.80, sMask);`
+  * (1.0 - smoothstep(0.41, 0.44, abs(vBodyData.x)));
+roughnessFactor = mix(roughnessFactor, 0.78, sMask);`
       );
   };
-  material.customProgramCacheKey = () => "muscle-map-smooth-body-v3";
+  material.customProgramCacheKey = () => "muscle-map-detailed-v4";
 
   for (const e of entries) {
     const bodyData = new Float32Array(e.vertexCount * 4);
@@ -573,16 +779,13 @@ roughnessFactor = mix(roughnessFactor, 0.80, sMask);`
       const nx = wx / halfWidthAfterPose;
       const ny = (wy - bounds.min.y) / spanYAfter;
       const nz = wz / halfDepth;
-      const region = classifyMuscleRegion(nx, ny, nz);
-      const normalizedRegion = region === "abs" ? "core" : region;
+      const subId = classifyMuscleSubdivision(nx, ny, nz);
 
       const offset = i * 4;
       bodyData[offset] = nx;
       bodyData[offset + 1] = ny;
       bodyData[offset + 2] = nz;
-      bodyData[offset + 3] = normalizedRegion
-        ? REGION_UNIFORMS[normalizedRegion] ?? 0
-        : 0;
+      bodyData[offset + 3] = subId ? SUBDIVISION_UNIFORMS[subId] ?? 0 : 0;
       cavityData[i] = weldedCavity[wid];
     }
 
@@ -603,19 +806,11 @@ roughnessFactor = mix(roughnessFactor, 0.80, sMask);`
     scene,
     meshes,
     material,
-    selectionUniform,
-    scale: 2.02 / Math.max(size.x, size.y, size.z),
+    selectedUniform,
+    hoveredUniform,
+    scale: 2.04 / Math.max(size.x, size.y, size.z),
     bounds,
   };
-}
-
-function subdivisionForRegion(region: string | null): string | null {
-  const groupId = region === "abs" ? "core" : region;
-  if (!groupId) return null;
-  return (
-    ANATOMY_MANIFEST.find((group) => group.id === groupId)?.subdivisions[0]
-      ?.id ?? null
-  );
 }
 
 interface MuscleBodyModelProps {
@@ -634,13 +829,12 @@ export function MuscleBodyModel({
   const { scene: source } = useGLTF(MODEL_PATH);
   const groupRef = useRef<THREE.Group>(null);
   const body = useMemo(() => prepareBody(source), [source]);
-  const selectedGroup = findSubdivisionById(selectedSubdivisionId)?.groupId;
 
   useEffect(() => {
-    body.selectionUniform.value = selectedGroup
-      ? REGION_UNIFORMS[selectedGroup] ?? 0
+    body.selectedUniform.value = selectedSubdivisionId
+      ? SUBDIVISION_UNIFORMS[selectedSubdivisionId] ?? 0
       : 0;
-  }, [body, selectedGroup]);
+  }, [body, selectedSubdivisionId]);
 
   useEffect(() => {
     const muscleCount = ANATOMY_MANIFEST.reduce(
@@ -660,7 +854,7 @@ export function MuscleBodyModel({
     [body]
   );
 
-  const regionAt = (point: THREE.Vector3) => {
+  const subdivisionAt = (point: THREE.Vector3) => {
     const localPoint = groupRef.current?.worldToLocal(point.clone()) ?? point;
     const size = body.bounds.getSize(new THREE.Vector3());
     const halfWidth =
@@ -670,13 +864,13 @@ export function MuscleBodyModel({
     const nx = localPoint.x / halfWidth;
     const ny = (localPoint.y - body.bounds.min.y) / (size.y || 1);
     const nz = localPoint.z / halfDepth;
-    return classifyMuscleRegion(nx, ny, nz);
+    return classifyMuscleSubdivision(nx, ny, nz);
   };
 
   const handleClick = (event: ThreeEvent<MouseEvent>) => {
     if (event.delta > 5) return;
     event.stopPropagation();
-    const subdivisionId = subdivisionForRegion(regionAt(event.point));
+    const subdivisionId = subdivisionAt(event.point);
     if (subdivisionId) {
       onSelectSubdivision(
         subdivisionId === selectedSubdivisionId ? null : subdivisionId
@@ -686,8 +880,11 @@ export function MuscleBodyModel({
 
   const handlePointerMove = (event: ThreeEvent<PointerEvent>) => {
     event.stopPropagation();
-    const subdivisionId = subdivisionForRegion(regionAt(event.point));
+    const subdivisionId = subdivisionAt(event.point);
     const subdivision = findSubdivisionById(subdivisionId);
+    body.hoveredUniform.value = subdivisionId
+      ? SUBDIVISION_UNIFORMS[subdivisionId] ?? 0
+      : 0;
     document.body.style.cursor = subdivision ? "pointer" : "auto";
     onHoverMesh(
       subdivision
@@ -702,6 +899,7 @@ export function MuscleBodyModel({
   };
 
   const handlePointerOut = () => {
+    body.hoveredUniform.value = 0;
     document.body.style.cursor = "auto";
     onHoverMesh(null);
   };
