@@ -1,11 +1,15 @@
 "use client";
 
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Center, useGLTF } from "@react-three/drei";
 import { ThreeEvent } from "@react-three/fiber";
 import * as THREE from "three";
 import { ANATOMY_MANIFEST, findSubdivisionById } from "@/data/anatomyManifest";
 import { classifyMuscleSubdivision } from "@/lib/muscleRegions";
+import {
+  buildEcorcheAtlasForBody,
+  type EcorcheAtlas,
+} from "@/lib/ecorcheMuscleMap";
 
 const MODEL_PATH = "/models/human-body.glb";
 const BASE_COLOR = new THREE.Color("#7c7e83");
@@ -78,6 +82,10 @@ export interface MuscleTargetInfo {
 interface PreparedBody {
   scene: THREE.Group;
   meshes: THREE.Mesh[];
+  entries: MeshEntry[];
+  weldedPos: Float32Array;
+  vertexToWelded: Int32Array;
+  adjacency: Int32Array[];
   material: THREE.MeshStandardMaterial;
   selectedUniform: { value: number };
   hoveredUniform: { value: number };
@@ -628,14 +636,20 @@ function prepareBody(source: THREE.Group): PreparedBody {
         `#include <common>
 attribute vec4 aBodyData;
 attribute float aCavity;
+attribute float aSelectMask;
+attribute float aHoverMask;
 varying vec4 vBodyData;
-varying float vCavity;`
+varying float vCavity;
+varying float vSelectMask;
+varying float vHoverMask;`
       )
       .replace(
         "#include <begin_vertex>",
         `#include <begin_vertex>
 vBodyData = aBodyData;
-vCavity = aCavity;`
+vCavity = aCavity;
+vSelectMask = aSelectMask;
+vHoverMask = aHoverMask;`
       );
 
     shader.fragmentShader = shader.fragmentShader
@@ -646,6 +660,8 @@ uniform float uSelectedSubdivision;
 uniform float uHoveredSubdivision;
 varying vec4 vBodyData;
 varying float vCavity;
+varying float vSelectMask;
+varying float vHoverMask;
 
 float band(float v, float lo, float hi, float f) {
   return smoothstep(lo - f, lo + f, v) * (1.0 - smoothstep(hi - f, hi + f, v));
@@ -836,9 +852,9 @@ vec3 shortsColor = mix(shortsBase, shortsBand, max(waistband, hem) * 0.65);
 shortsColor = mix(shortsColor, vec3(0.007, 0.008, 0.009), seamLine * 0.75);
 diffuseColor.rgb = mix(diffuseColor.rgb, shortsColor, shortsMask);
 
-// Detailed 42-subdivision hover & selection highlights — NEVER highlight private parts / anterior shorts
-float hoverMask = subdivisionMask(uHoveredSubdivision, bodyX, bodyY, bodyZ);
-float selectMask = subdivisionMask(uSelectedSubdivision, bodyX, bodyY, bodyZ);
+// Organic 3D anatomical muscle-fiber hover & selection highlights (from real ecorche meshes)
+float hoverMask = clamp(vHoverMask, 0.0, 1.0);
+float selectMask = clamp(vSelectMask, 0.0, 1.0);
 float allowHoverOnShorts = (uHoveredSubdivision >= 34.5 && uHoveredSubdivision <= 37.5 && bodyZ < -0.10) ? 1.0 : 0.0;
 float allowSelectOnShorts = (uSelectedSubdivision >= 34.5 && uSelectedSubdivision <= 37.5 && bodyZ < -0.10) ? 1.0 : 0.0;
 hoverMask *= mix(1.0 - shortsMask, 1.0, allowHoverOnShorts);
@@ -862,13 +878,13 @@ float sMask = (1.0 - smoothstep(sTop - 0.0025, sTop + 0.0025, vBodyData.y))
   * smoothstep(sBot - 0.0025, sBot + 0.0025, vBodyData.y)
   * (1.0 - smoothstep(0.46, 0.49, abs(vBodyData.x)));
 roughnessFactor = mix(roughnessFactor, 0.84, sMask);
-float selMuscleMask = subdivisionMask(uSelectedSubdivision, abs(vBodyData.x), vBodyData.y, vBodyData.z);
+float selMuscleMask = clamp(vSelectMask, 0.0, 1.0);
 float allowSelR = (uSelectedSubdivision >= 34.5 && uSelectedSubdivision <= 37.5 && vBodyData.z < -0.10) ? 1.0 : 0.0;
 selMuscleMask *= mix(1.0 - sMask, 1.0, allowSelR);
 roughnessFactor = mix(roughnessFactor, 0.30, selMuscleMask * step(0.5, uSelectedSubdivision));`
       );
   };
-  material.customProgramCacheKey = () => "muscle-map-fiber-v5";
+  material.customProgramCacheKey = () => "muscle-map-organic-ecorche-v6";
 
   for (const e of entries) {
     const bodyData = new Float32Array(e.vertexCount * 4);
@@ -901,6 +917,14 @@ roughnessFactor = mix(roughnessFactor, 0.30, selMuscleMask * step(0.5, uSelected
       "aCavity",
       new THREE.BufferAttribute(cavityData, 1)
     );
+    e.mesh.geometry.setAttribute(
+      "aSelectMask",
+      new THREE.BufferAttribute(new Float32Array(e.vertexCount), 1)
+    );
+    e.mesh.geometry.setAttribute(
+      "aHoverMask",
+      new THREE.BufferAttribute(new Float32Array(e.vertexCount), 1)
+    );
     e.mesh.material = material;
     e.mesh.castShadow = true;
     e.mesh.receiveShadow = true;
@@ -909,6 +933,10 @@ roughnessFactor = mix(roughnessFactor, 0.30, selMuscleMask * step(0.5, uSelected
   return {
     scene,
     meshes,
+    entries,
+    weldedPos,
+    vertexToWelded,
+    adjacency,
     material,
     selectedUniform,
     hoveredUniform,
@@ -933,12 +961,58 @@ export function MuscleBodyModel({
   const { scene: source } = useGLTF(MODEL_PATH);
   const groupRef = useRef<THREE.Group>(null);
   const body = useMemo(() => prepareBody(source), [source]);
+  const [atlas, setAtlas] = useState<EcorcheAtlas | null>(null);
+  const [hoveredSubId, setHoveredSubId] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    buildEcorcheAtlasForBody(body.weldedPos, body.adjacency, body.bounds).then(
+      (built) => {
+        if (!cancelled && built) setAtlas(built);
+      }
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [body]);
 
   useEffect(() => {
     body.selectedUniform.value = selectedSubdivisionId
       ? SUBDIVISION_UNIFORMS[selectedSubdivisionId] ?? 0
       : 0;
-  }, [body, selectedSubdivisionId]);
+
+    if (!atlas) return;
+    const weldedMask = atlas.getMask(selectedSubdivisionId);
+    for (const e of body.entries) {
+      const attr = e.mesh.geometry.getAttribute(
+        "aSelectMask"
+      ) as THREE.BufferAttribute;
+      const arr = attr.array as Float32Array;
+      for (let i = 0; i < e.vertexCount; i++) {
+        arr[i] = weldedMask[body.vertexToWelded[e.vertexOffset + i]];
+      }
+      attr.needsUpdate = true;
+    }
+  }, [body, atlas, selectedSubdivisionId]);
+
+  useEffect(() => {
+    body.hoveredUniform.value = hoveredSubId
+      ? SUBDIVISION_UNIFORMS[hoveredSubId] ?? 0
+      : 0;
+
+    if (!atlas) return;
+    const weldedMask = atlas.getMask(hoveredSubId);
+    for (const e of body.entries) {
+      const attr = e.mesh.geometry.getAttribute(
+        "aHoverMask"
+      ) as THREE.BufferAttribute;
+      const arr = attr.array as Float32Array;
+      for (let i = 0; i < e.vertexCount; i++) {
+        arr[i] = weldedMask[body.vertexToWelded[e.vertexOffset + i]];
+      }
+      attr.needsUpdate = true;
+    }
+  }, [body, atlas, hoveredSubId]);
 
   useEffect(() => {
     const muscleCount = ANATOMY_MANIFEST.reduce(
@@ -958,8 +1032,21 @@ export function MuscleBodyModel({
     [body]
   );
 
-  const subdivisionAt = (point: THREE.Vector3) => {
-    const localPoint = groupRef.current?.worldToLocal(point.clone()) ?? point;
+  const subdivisionAtEvent = (
+    event: ThreeEvent<MouseEvent | PointerEvent>
+  ): string | null => {
+    if (atlas && event.face) {
+      const hitMesh = event.object as THREE.Mesh;
+      const entry = body.entries.find((e) => e.mesh === hitMesh);
+      if (entry) {
+        const wid = body.vertexToWelded[entry.vertexOffset + event.face.a];
+        const mapped = atlas.vertexSubdivision[wid];
+        if (mapped) return mapped;
+        return null;
+      }
+    }
+    const localPoint =
+      groupRef.current?.worldToLocal(event.point.clone()) ?? event.point;
     const size = body.bounds.getSize(new THREE.Vector3());
     const halfWidth =
       Math.max(Math.abs(body.bounds.min.x), Math.abs(body.bounds.max.x)) || 1;
@@ -974,7 +1061,7 @@ export function MuscleBodyModel({
   const handleClick = (event: ThreeEvent<MouseEvent>) => {
     if (event.delta > 5) return;
     event.stopPropagation();
-    const subdivisionId = subdivisionAt(event.point);
+    const subdivisionId = subdivisionAtEvent(event);
     if (subdivisionId) {
       onSelectSubdivision(
         subdivisionId === selectedSubdivisionId ? null : subdivisionId
@@ -984,11 +1071,9 @@ export function MuscleBodyModel({
 
   const handlePointerMove = (event: ThreeEvent<PointerEvent>) => {
     event.stopPropagation();
-    const subdivisionId = subdivisionAt(event.point);
+    const subdivisionId = subdivisionAtEvent(event);
     const subdivision = findSubdivisionById(subdivisionId);
-    body.hoveredUniform.value = subdivisionId
-      ? SUBDIVISION_UNIFORMS[subdivisionId] ?? 0
-      : 0;
+    setHoveredSubId(subdivisionId);
     document.body.style.cursor = subdivision ? "pointer" : "auto";
     onHoverMesh(
       subdivision
@@ -1003,7 +1088,7 @@ export function MuscleBodyModel({
   };
 
   const handlePointerOut = () => {
-    body.hoveredUniform.value = 0;
+    setHoveredSubId(null);
     document.body.style.cursor = "auto";
     onHoverMesh(null);
   };
