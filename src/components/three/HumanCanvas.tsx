@@ -175,20 +175,20 @@ export function HumanCanvas({
             }}
           >
             <StudioEnvironment />
-            <hemisphereLight args={["#dfe2e8", "#16171b", 0.14]} />
+            <hemisphereLight args={["#dfe2e8", "#16171b", 0.10]} />
             <directionalLight
-              position={[-1.4, 4.8, 3.6]}
-              intensity={1.18}
+              position={[-1.5, 4.6, 3.4]}
+              intensity={1.30}
               color="#fffdf9"
             />
             <directionalLight
               position={[3.4, 1.2, 2.6]}
-              intensity={0.32}
+              intensity={0.28}
               color="#e4e9f2"
             />
             <directionalLight
-              position={[0, 3.5, -3.8]}
-              intensity={0.72}
+              position={[0, 3.2, -3.8]}
+              intensity={0.85}
               color="#dde3ee"
             />
 

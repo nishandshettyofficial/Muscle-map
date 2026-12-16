@@ -71,9 +71,9 @@ export function classifyMuscleSubdivision(
     return nz >= 0.0 ? "forearm_flexors" : "forearm_extensors";
   }
 
-  // Upper arms (ny: 0.63 .. 0.77, outer arms)
-  if (absX > 0.33 && ny >= 0.63 && ny < 0.77) {
-    if (nz >= 0.02) {
+  // Upper arms (ny: 0.62 .. 0.735, outer arms below deltoid cap)
+  if (absX > 0.33 && ny >= 0.62 && ny < 0.735) {
+    if (nz >= 0.0) {
       if (ny < 0.675 && absX > 0.39) return "brachialis";
       return absX > 0.39 ? "biceps_long_head" : "biceps_short_head";
     }
@@ -81,10 +81,10 @@ export function classifyMuscleSubdivision(
     return absX > 0.40 ? "triceps_lateral_head" : "triceps_long_head";
   }
 
-  // Shoulders / Deltoids (ny: 0.725 .. 0.825, outer cap)
-  if (absX > 0.25 && ny >= 0.725 && ny <= 0.825) {
-    if (nz > 0.14) return "deltoid_anterior";
-    if (nz < -0.14) return "deltoid_posterior";
+  // Shoulders / Deltoids (ny: 0.735 .. 0.825, rounded shoulder cap)
+  if (absX > 0.27 && ny >= 0.735 && ny <= 0.825) {
+    if (nz > 0.04) return "deltoid_anterior";
+    if (nz < -0.08) return "deltoid_posterior";
     return "deltoid_lateral";
   }
 

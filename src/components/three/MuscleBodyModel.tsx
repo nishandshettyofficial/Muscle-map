@@ -360,11 +360,11 @@ function prepareBody(source: THREE.Group): PreparedBody {
 
   const shoulderX = halfWidth * 0.28;
   const shoulderY = originalBounds.min.y + spanY * 0.79;
-  const faceCenterY = originalBounds.min.y + spanY * 0.938;
-  const faceRadiusX = halfWidth * 0.115;
-  const faceRadiusY = spanY * 0.056;
-  const faceCenterZ = 0.015;
-  const faceDepth = 0.112;
+  const faceCenterY = originalBounds.min.y + spanY * 0.930;
+  const faceRadiusX = halfWidth * 0.118;
+  const faceRadiusY = spanY * 0.068;
+  const faceCenterZ = 0.012;
+  const faceDepth = 0.105;
 
   const entries: MeshEntry[] = [];
   let vertexOffset = 0;
@@ -422,9 +422,9 @@ function prepareBody(source: THREE.Group): PreparedBody {
     }
   }
 
-  smoothWeldedPositions(weldedPos, adjacency, smoothWeights, 22, 0.62);
+  smoothWeldedPositions(weldedPos, adjacency, smoothWeights, 28, 0.62);
 
-  // 3. Blend front face toward featureless mannequin ellipsoid + smooth chin transition
+  // 3. Blend front face toward featureless mannequin ellipsoid + smooth entire head/chin
   const faceFinishWeights = new Float32Array(weldedCount);
   for (let i = 0; i < weldedCount; i++) {
     const o = i * 3;
@@ -433,25 +433,24 @@ function prepareBody(source: THREE.Group): PreparedBody {
     const wz = weldedPos[o + 2];
     const ny = (wy - originalBounds.min.y) / spanY;
 
-    if (ny > 0.888 && wz > faceCenterZ - 0.005) {
+    if (ny > 0.875 && wz > faceCenterZ - 0.005) {
       const fx = wx / faceRadiusX;
       const fy = (wy - faceCenterY) / faceRadiusY;
       const r2 = fx * fx + fy * fy;
-      if (r2 < 1.12) {
-        const chinTaper = THREE.MathUtils.smoothstep(ny, 0.888, 0.915);
-        const blend = (1 - THREE.MathUtils.smoothstep(r2, 0.55, 1.12)) * chinTaper;
+      if (r2 < 1.15) {
+        const chinTaper = THREE.MathUtils.smoothstep(ny, 0.875, 0.905);
+        const blend = (1 - THREE.MathUtils.smoothstep(r2, 0.55, 1.15)) * chinTaper;
         const targetZ =
           faceCenterZ +
           faceDepth * Math.sqrt(Math.max(0, 1 - Math.min(r2, 0.999)));
         weldedPos[o + 2] = THREE.MathUtils.lerp(wz, targetZ, blend);
-        faceFinishWeights[i] = 0.9;
       }
     }
-    if (ny > 0.876 && ny <= 0.915) {
-      faceFinishWeights[i] = Math.max(faceFinishWeights[i], 0.85);
+    if (ny > 0.868) {
+      faceFinishWeights[i] = THREE.MathUtils.smoothstep(ny, 0.868, 0.895);
     }
   }
-  smoothWeldedPositions(weldedPos, adjacency, faceFinishWeights, 10, 0.58);
+  smoothWeldedPositions(weldedPos, adjacency, faceFinishWeights, 18, 0.60);
 
   // 4. Relaxed A-pose (~22 deg, closer to torso like reference image) & straighter feet
   for (let i = 0; i < weldedCount; i++) {
@@ -538,7 +537,7 @@ function prepareBody(source: THREE.Group): PreparedBody {
 
     const shortsTop = 0.562 - bodyX * 0.015 + (1 - THREE.MathUtils.smoothstep(bodyZ, -0.25, 0.10)) * 0.024;
     const shortsBottom = 0.405 + bodyX * 0.008;
-    const inX = 1 - THREE.MathUtils.smoothstep(bodyX, 0.41, 0.44);
+    const inX = 1 - THREE.MathUtils.smoothstep(bodyX, 0.46, 0.49);
     const topMask = 1 - THREE.MathUtils.smoothstep(bodyY, shortsTop - 0.003, shortsTop + 0.003);
     const botMask = THREE.MathUtils.smoothstep(bodyY, shortsBottom - 0.003, shortsBottom + 0.003);
     const mask = topMask * botMask * inX;
@@ -590,9 +589,9 @@ function prepareBody(source: THREE.Group): PreparedBody {
   const hoveredUniform = { value: 0 };
   const material = new THREE.MeshStandardMaterial({
     color: BASE_COLOR,
-    roughness: 0.48,
-    metalness: 0.03,
-    envMapIntensity: 0.22,
+    roughness: 0.46,
+    metalness: 0.02,
+    envMapIntensity: 0.14,
   });
 
   material.onBeforeCompile = (shader) => {
@@ -641,24 +640,24 @@ float subdivisionMask(float id, float bx, float by, float bz) {
   if (id < 4.5) return band(by, 0.725, 0.780, 0.012) * band(bx, 0.08, 0.23, 0.015) * front;
 
   // Shoulders (5..7)
-  if (id < 5.5) return band(by, 0.730, 0.822, 0.012) * band(bx, 0.24, 0.38, 0.02) * smoothstep(0.08, 0.28, bz);
-  if (id < 6.5) return band(by, 0.728, 0.825, 0.012) * band(bx, 0.26, 0.40, 0.02) * (1.0 - smoothstep(0.18, 0.35, abs(bz)));
-  if (id < 7.5) return band(by, 0.730, 0.822, 0.012) * band(bx, 0.24, 0.38, 0.02) * smoothstep(-0.08, -0.28, bz);
+  if (id < 5.5) return band(by, 0.725, 0.818, 0.012) * band(bx, 0.30, 0.52, 0.02) * smoothstep(-0.02, 0.16, bz);
+  if (id < 6.5) return band(by, 0.720, 0.822, 0.012) * band(bx, 0.34, 0.58, 0.02) * (1.0 - smoothstep(0.18, 0.34, abs(bz)));
+  if (id < 7.5) return band(by, 0.725, 0.818, 0.012) * band(bx, 0.30, 0.52, 0.02) * smoothstep(0.02, -0.18, bz);
 
   // Biceps (8..10)
-  if (id < 8.5) return band(by, 0.640, 0.755, 0.014) * band(bx, 0.38, 0.56, 0.02) * smoothstep(0.0, 0.22, bz);
-  if (id < 9.5) return band(by, 0.640, 0.755, 0.014) * band(bx, 0.31, 0.40, 0.02) * smoothstep(0.0, 0.22, bz);
+  if (id < 8.5) return band(by, 0.635, 0.735, 0.014) * band(bx, 0.38, 0.56, 0.02) * smoothstep(-0.02, 0.18, bz);
+  if (id < 9.5) return band(by, 0.635, 0.735, 0.014) * band(bx, 0.31, 0.40, 0.02) * smoothstep(-0.02, 0.18, bz);
   if (id < 10.5) return band(by, 0.615, 0.678, 0.012) * band(bx, 0.36, 0.56, 0.02) * smoothstep(-0.05, 0.18, bz);
 
   // Triceps (11..13)
-  if (id < 11.5) return band(by, 0.640, 0.755, 0.014) * band(bx, 0.31, 0.41, 0.02) * back;
-  if (id < 12.5) return band(by, 0.650, 0.755, 0.014) * band(bx, 0.39, 0.56, 0.02) * back;
+  if (id < 11.5) return band(by, 0.635, 0.735, 0.014) * band(bx, 0.31, 0.41, 0.02) * back;
+  if (id < 12.5) return band(by, 0.640, 0.735, 0.014) * band(bx, 0.39, 0.56, 0.02) * back;
   if (id < 13.5) return band(by, 0.615, 0.675, 0.012) * band(bx, 0.33, 0.52, 0.02) * back;
 
   // Forearms (14..16)
-  if (id < 14.5) return band(by, 0.545, 0.630, 0.014) * band(bx, 0.40, 0.68, 0.025) * smoothstep(-0.15, 0.15, bz);
-  if (id < 15.5) return band(by, 0.440, 0.580, 0.014) * band(bx, 0.42, 0.72, 0.025) * smoothstep(-0.05, 0.18, bz);
-  if (id < 16.5) return band(by, 0.440, 0.585, 0.014) * band(bx, 0.42, 0.72, 0.025) * smoothstep(0.05, -0.18, bz);
+  if (id < 14.5) return band(by, 0.535, 0.630, 0.014) * band(bx, 0.46, 0.85, 0.025) * smoothstep(-0.15, 0.15, bz);
+  if (id < 15.5) return band(by, 0.420, 0.580, 0.014) * band(bx, 0.48, 0.88, 0.025) * smoothstep(-0.05, 0.18, bz);
+  if (id < 16.5) return band(by, 0.420, 0.585, 0.014) * band(bx, 0.48, 0.88, 0.025) * smoothstep(0.05, -0.18, bz);
 
   // Back (17..23)
   if (id < 17.5) return band(by, 0.785, 0.848, 0.012) * (1.0 - smoothstep(0.20, 0.26, bx));
@@ -717,7 +716,7 @@ diffuseColor.rgb *= clayAO;
 // Compression shorts: clean waistband below navel down to mid-upper thigh (covers rear waistband cleanly)
 float shortsTop = 0.562 - bodyX * 0.015 + (1.0 - smoothstep(-0.25, 0.10, bodyZ)) * 0.024;
 float shortsBottom = 0.405 + bodyX * 0.008;
-float inShortsX = 1.0 - smoothstep(0.41, 0.44, bodyX);
+float inShortsX = 1.0 - smoothstep(0.46, 0.49, bodyX);
 float shortsMask = (1.0 - smoothstep(shortsTop - 0.0025, shortsTop + 0.0025, bodyY))
   * smoothstep(shortsBottom - 0.0025, shortsBottom + 0.0025, bodyY)
   * inShortsX;
@@ -737,8 +736,8 @@ float contactAO = (1.0 - 0.16 * smoothstep(shortsTop + 0.009, shortsTop, bodyY) 
 diffuseColor.rgb *= contactAO;
 
 float shortsCavity = mix(1.04, 0.78, smoothstep(0.48, 0.78, vCavity));
-vec3 shortsBase = vec3(0.017, 0.018, 0.021) * shortsCavity;
-vec3 shortsBand = vec3(0.028, 0.030, 0.034);
+vec3 shortsBase = vec3(0.014, 0.015, 0.017) * shortsCavity;
+vec3 shortsBand = vec3(0.024, 0.026, 0.029);
 vec3 shortsColor = mix(shortsBase, shortsBand, max(waistband, hem) * 0.65);
 shortsColor = mix(shortsColor, vec3(0.008, 0.009, 0.010), seamLine * 0.75);
 diffuseColor.rgb = mix(diffuseColor.rgb, shortsColor, shortsMask);
@@ -760,7 +759,7 @@ float sTop = 0.562 - abs(vBodyData.x) * 0.015 + (1.0 - smoothstep(-0.25, 0.10, v
 float sBot = 0.405 + abs(vBodyData.x) * 0.008;
 float sMask = (1.0 - smoothstep(sTop - 0.0025, sTop + 0.0025, vBodyData.y))
   * smoothstep(sBot - 0.0025, sBot + 0.0025, vBodyData.y)
-  * (1.0 - smoothstep(0.41, 0.44, abs(vBodyData.x)));
+  * (1.0 - smoothstep(0.46, 0.49, abs(vBodyData.x)));
 roughnessFactor = mix(roughnessFactor, 0.78, sMask);`
       );
   };
