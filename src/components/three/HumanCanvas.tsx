@@ -4,16 +4,17 @@ import React, { Component, Suspense, useEffect, useRef, useState } from "react";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { OrbitControls } from "@react-three/drei";
 import * as THREE from "three";
+import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import type { OrbitControls as OrbitControlsImpl } from "three-stdlib";
-import { EcorcheModel, type EcorcheMeshInfo } from "./EcorcheModel";
+import { MuscleBodyModel, type MuscleTargetInfo } from "./MuscleBodyModel";
 
 export type CameraView = "front" | "back" | "left" | "right";
 
 const CAMERA_POSITIONS: Record<CameraView, THREE.Vector3> = {
-  front: new THREE.Vector3(0, 0.1, 3.3),
-  back: new THREE.Vector3(0, 0.1, -3.3),
-  left: new THREE.Vector3(-3.3, 0.1, 0),
-  right: new THREE.Vector3(3.3, 0.1, 0),
+  front: new THREE.Vector3(0, 0.02, 3.65),
+  back: new THREE.Vector3(0, 0.02, -3.65),
+  left: new THREE.Vector3(-3.65, 0.02, 0),
+  right: new THREE.Vector3(3.65, 0.02, 0),
 };
 
 interface ErrorBoundaryState {
@@ -88,11 +89,30 @@ function SmoothCameraRig({
   return null;
 }
 
+function StudioEnvironment() {
+  const { gl, scene } = useThree();
+
+  useEffect(() => {
+    const pmrem = new THREE.PMREMGenerator(gl);
+    const envScene = new RoomEnvironment();
+    const renderTarget = pmrem.fromScene(envScene, 0.04);
+    scene.environment = renderTarget.texture;
+    return () => {
+      scene.environment = null;
+      renderTarget.dispose();
+      envScene.dispose();
+      pmrem.dispose();
+    };
+  }, [gl, scene]);
+
+  return null;
+}
+
 interface HumanCanvasProps {
   selectedSubdivisionId: string | null;
   viewRequest: { view: CameraView; nonce: number } | null;
   onSelectSubdivision: (subdivisionId: string | null) => void;
-  onHoverMesh: (info: EcorcheMeshInfo | null) => void;
+  onHoverMesh: (info: MuscleTargetInfo | null) => void;
   onLoadComplete?: (stats: { muscleCount: number }) => void;
 }
 
@@ -137,26 +157,39 @@ export function HumanCanvas({
           }
         >
           <Canvas
-            dpr={[1, 1.5]}
-            camera={{ position: [0, 0.1, 3.3], fov: 38 }}
-            gl={{ antialias: true, powerPreference: "high-performance" }}
-            style={{ width: "100%", height: "100%", touchAction: "none" }}
+            dpr={[1, 2]}
+            camera={{ position: [0, 0.02, 3.65], fov: 36 }}
+            gl={{
+              antialias: true,
+              alpha: true,
+              powerPreference: "high-performance",
+              toneMapping: THREE.ACESFilmicToneMapping,
+              toneMappingExposure: 0.94,
+            }}
+            style={{
+              width: "100%",
+              height: "100%",
+              touchAction: "none",
+              background:
+                "radial-gradient(circle at 50% 44%, #191a1f 0%, #131418 52%, #0e0f12 100%)",
+            }}
           >
-            <ambientLight intensity={0.62} />
+            <StudioEnvironment />
+            <hemisphereLight args={["#dfe2e8", "#16171b", 0.14]} />
             <directionalLight
-              position={[3, 4, 4]}
-              intensity={1.15}
-              color="#ffffff"
+              position={[-1.4, 4.8, 3.6]}
+              intensity={1.18}
+              color="#fffdf9"
             />
             <directionalLight
-              position={[-3.5, 2, -3]}
-              intensity={0.9}
-              color="#cbd5e1"
+              position={[3.4, 1.2, 2.6]}
+              intensity={0.32}
+              color="#e4e9f2"
             />
             <directionalLight
-              position={[-2, -1, 3]}
-              intensity={0.38}
-              color="#e2e8f0"
+              position={[0, 3.5, -3.8]}
+              intensity={0.72}
+              color="#dde3ee"
             />
 
             <SmoothCameraRig
@@ -164,7 +197,7 @@ export function HumanCanvas({
               controlsRef={controlsRef}
             />
 
-            <EcorcheModel
+            <MuscleBodyModel
               selectedSubdivisionId={selectedSubdivisionId}
               onSelectSubdivision={onSelectSubdivision}
               onHoverMesh={onHoverMesh}

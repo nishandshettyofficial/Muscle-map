@@ -29,7 +29,7 @@ export function MuscleSidebar({
   return (
     <aside
       aria-label="Muscle groups and anatomical subdivisions"
-      className="w-full lg:w-72 shrink-0 border-b lg:border-b-0 lg:border-r border-zinc-800/80 bg-[#0c0c0e] flex flex-col lg:overflow-hidden"
+      className="order-2 w-full lg:order-1 lg:w-72 shrink-0 border-b lg:border-b-0 lg:border-r border-zinc-800/80 bg-[#0c0c0e] flex flex-col lg:overflow-hidden"
     >
       <div className="px-4 sm:px-5 py-3.5 border-b border-zinc-800/60 flex items-center justify-between shrink-0">
         <h2 className="text-[11px] font-semibold uppercase tracking-[0.14em] text-zinc-400">

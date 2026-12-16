@@ -38,7 +38,7 @@ export function InfoPanel({
   return (
     <aside
       aria-label="Muscle information and exercises"
-      className="w-full lg:w-80 xl:w-96 shrink-0 border-t lg:border-t-0 lg:border-l border-zinc-800/80 bg-[#0c0c0e] flex flex-col lg:overflow-hidden"
+      className="order-3 w-full lg:order-3 lg:w-80 xl:w-96 shrink-0 border-t lg:border-t-0 lg:border-l border-zinc-800/80 bg-[#0c0c0e] flex flex-col lg:overflow-hidden"
     >
       <div className="px-5 py-3.5 border-b border-zinc-800/60 flex items-center justify-between shrink-0">
         <h2 className="text-[11px] font-semibold uppercase tracking-[0.14em] text-zinc-400">
@@ -117,9 +117,8 @@ export function InfoPanel({
                 No muscle selected
               </p>
               <p className="text-xs leading-relaxed text-zinc-500">
-                Expand a group on the left or click directly on any muscle in
-                the 3D model to reveal its natural reddish tissue and view
-                targeted exercises.
+                Expand a group on the left or click a region on the 3D figure
+                to highlight it and view targeted exercises.
               </p>
             </div>
 

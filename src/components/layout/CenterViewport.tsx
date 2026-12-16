@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import dynamic from "next/dynamic";
-import type { EcorcheMeshInfo } from "@/components/three/EcorcheModel";
+import type { MuscleTargetInfo } from "@/components/three/MuscleBodyModel";
 import type { CameraView } from "@/components/three/HumanCanvas";
 import { findSubdivisionById } from "@/data/anatomyManifest";
 
@@ -43,7 +43,7 @@ export function CenterViewport({
     view: CameraView;
     nonce: number;
   } | null>(null);
-  const [hoveredMesh, setHoveredMesh] = useState<EcorcheMeshInfo | null>(null);
+  const [hoveredMesh, setHoveredMesh] = useState<MuscleTargetInfo | null>(null);
   const [stats, setStats] = useState<{ muscleCount: number } | null>(null);
 
   const selectedSub = findSubdivisionById(selectedSubdivisionId);
@@ -51,14 +51,9 @@ export function CenterViewport({
   return (
     <section
       aria-label="3D anatomical viewport"
-      className="relative flex-1 min-h-[460px] lg:min-h-0 bg-[#09090b] overflow-hidden"
+      className="anatomy-viewport relative order-1 flex-none min-h-0 lg:order-2 lg:h-auto lg:flex-1 bg-[#111114] overflow-hidden"
     >
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-4 sm:inset-6 border border-zinc-800/40"
-      />
-
-      <div className="absolute top-6 left-1/2 -translate-x-1/2 z-20 flex flex-wrap items-center justify-center gap-1 rounded-md border border-zinc-800/90 bg-[#0c0c0e]/90 p-1 backdrop-blur-sm">
+      <div className="absolute top-5 left-5 z-20 flex flex-wrap items-center justify-center gap-1 rounded-md border border-zinc-800/90 bg-[#0c0c0e]/90 p-1">
         {VIEWS.map((v) => (
           <button
             key={v.id}
@@ -90,10 +85,16 @@ export function CenterViewport({
       )}
 
       {stats && (
-        <div className="pointer-events-none absolute bottom-7 left-7 z-20 hidden sm:block">
-          <p className="text-[10px] font-mono text-zinc-600">
-            {stats.muscleCount} muscles · CC BY-SA 4.0
-          </p>
+        <div className="absolute bottom-3 right-5 z-20 max-w-52 text-right text-[9px] leading-relaxed text-zinc-400">
+          <a
+            href="https://sketchfab.com/3d-models/muscular-male-figure-287c4443a2e2449d9c0eb061091b2379"
+            target="_blank"
+            rel="noreferrer"
+            className="underline decoration-zinc-600 underline-offset-2"
+          >
+            Muscular male figure by sila
+          </a>
+          <span> · CC BY 4.0 · modified pose and color · {stats.muscleCount} targets</span>
         </div>
       )}
 

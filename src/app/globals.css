@@ -23,3 +23,13 @@ body {
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
+
+.anatomy-viewport {
+  height: calc(100svh - 3.5rem);
+}
+
+@media (min-width: 1024px) {
+  .anatomy-viewport {
+    height: auto;
+  }
+}
