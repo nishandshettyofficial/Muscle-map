@@ -276,90 +276,86 @@ function buildAtlasFromData(
     const inShorts = uy >= shortsBottom - 0.006 && uy <= shortsTop + 0.005 && bx < 0.48;
     if (inShorts) continue;
 
-    // Offset query slightly inward along skin normal to hit underlying muscle belly cleanly
-    const qx = ux - weldedNorm[o] * 0.010;
-    const qy = uy - weldedNorm[o + 1] * 0.010;
-    const qz = uz - weldedNorm[o + 2] * 0.010;
+    // Border-to-border anatomical classification on human-body's exact sculpted proportions
+    const pecBottom = 0.715 + Math.pow(Math.max(0, bx - 0.07), 1.45) * 0.30;
+    const pecTop = 0.808 - bx * 0.05;
+    const pecOuter = 0.268 - Math.max(0, 0.765 - uy) * 0.24;
+    const deltInner = 0.268 + Math.max(0, 0.78 - uy) * 0.24;
+    const deltBottom = 0.720 + Math.abs(bx - 0.40) * 0.10;
+    const legCenter = 0.148 - Math.max(0, 0.42 - uy) * 0.065;
 
-    const hit = findNearestPoint(
-      qx,
-      qy,
-      qz,
-      data.superficial,
-      supGrid,
-      cellSize,
-      maxDistSq
-    );
-    if (hit) {
-      let groupId = hit.groupId;
-      if (groupId === "glutes") continue;
+    let groupId = "";
 
-      // Enforce clean anatomical boundaries on human-body's sculpted grooves
-      // (prevents ecorche costal slips, tendons, or aponeuroses from dripping/spilling)
-      const pecBottom =
-        0.716 + Math.pow(Math.max(0, bx - 0.06), 1.4) * 0.28;
-      const pecTop = 0.806 - bx * 0.04;
-      const pecOuter = 0.258 - Math.max(0, 0.765 - uy) * 0.28;
-      const inPecEnvelope =
-        bz > 0.02 &&
-        bx >= 0.006 &&
-        bx <= pecOuter &&
-        uy >= pecBottom &&
-        uy <= pecTop;
-
-      if (groupId === "chest" && !inPecEnvelope) {
-        if (bz > 0.02 && uy < pecBottom && bx <= 0.26) {
-          groupId = "core";
-        } else if (bx > pecOuter && uy >= 0.718 && uy <= 0.822) {
-          groupId = "shoulders";
+    if (uy >= 0.785 && uy <= 0.848 && bx <= 0.22 && (bz < 0.02 || uy > 0.806)) {
+      // Upper traps
+      groupId = "back";
+    } else if (
+      bz > 0.0 &&
+      bx >= 0.006 &&
+      bx <= pecOuter &&
+      uy >= pecBottom &&
+      uy <= pecTop
+    ) {
+      // Full Chest (sternum to deltopectoral groove, collarbone to lower pectoral fold)
+      groupId = "chest";
+    } else if (uy >= deltBottom && uy <= 0.825 && bx > deltInner) {
+      // Full Deltoid cap
+      groupId = "shoulders";
+    } else if (uy > shortsTop && uy < pecBottom && bx <= 0.265 && bz > -0.10) {
+      // Full Core (6-pack + obliques/serratus from lower pec fold to shorts waistband)
+      groupId = "core";
+    } else if (uy > shortsTop && uy <= 0.810 && bx <= 0.280 && bz <= -0.04) {
+      // Full Back (traps, lats, erectors)
+      groupId = "back";
+    } else if (uy >= 0.682 && uy < deltBottom && bx >= 0.40) {
+      // Upper arm (Biceps front, Triceps back) — stops cleanly at elbow crease (0.682)
+      groupId = bz > -0.12 ? "biceps" : "triceps";
+    } else if (uy >= 0.542 && uy < 0.682 && bx >= 0.36) {
+      // Full Forearms (elbow 0.682 to wrist 0.542, zero hand/thumb/knuckle bleed)
+      groupId = "forearms";
+    } else if (uy < 0.542 && bx >= 0.45) {
+      // Hands, wrists, thumbs & fingers: never highlight as forearms
+      groupId = "";
+    } else if (uy >= 0.288 && uy < shortsBottom && bx < 0.34) {
+      // Upper leg (Quads front, Adductors inner-upper, Hamstrings back)
+      if (bz >= -0.02) {
+        if (uy >= 0.340 && bx < legCenter - 0.048) {
+          groupId = "adductors";
         } else {
-          continue;
+          groupId = "quads";
+        }
+      } else {
+        groupId = "hamstrings";
+      }
+    } else if (uy >= 0.065 && uy <= 0.275 && bx < 0.28) {
+      // Lower leg (Calves back, Tibialis Anterior front)
+      groupId = bz < 0.04 ? "calves" : "lower_leg";
+    } else {
+      // Fallback to ecorche surface query for any edge transition
+      const qx = ux - weldedNorm[o] * 0.010;
+      const qy = uy - weldedNorm[o + 1] * 0.010;
+      const qz = uz - weldedNorm[o + 2] * 0.010;
+      const hit = findNearestPoint(
+        qx,
+        qy,
+        qz,
+        data.superficial,
+        supGrid,
+        cellSize,
+        maxDistSq
+      );
+      if (hit && hit.groupId !== "glutes") {
+        if (hit.groupId === "biceps" && (bx < 0.40 || uy < 0.682)) {
+          groupId = "";
+        } else if (hit.groupId === "forearms" && uy < 0.542) {
+          groupId = "";
+        } else {
+          groupId = hit.groupId;
         }
       }
+    }
 
-      if (groupId === "core") {
-        if (bz <= -0.10) {
-          groupId = "back";
-        } else if (inPecEnvelope) {
-          groupId = "chest";
-        }
-      }
-
-      if (groupId === "biceps") {
-        if (uy > 0.728) {
-          groupId = "shoulders";
-        } else if (bx < 0.39 || uy < 0.595) {
-          continue;
-        }
-      }
-
-      if (groupId === "triceps") {
-        if (uy > 0.728) {
-          groupId = "shoulders";
-        } else if (bx < 0.39 || uy < 0.595) {
-          continue;
-        }
-      }
-
-      if (groupId === "forearms" && (uy > 0.605 || uy < 0.455 || bx < 0.44)) {
-        continue;
-      }
-
-      if (groupId === "shoulders") {
-        const deltInner = 0.275 + Math.max(0, 0.78 - uy) * 0.35;
-        if (bx < deltInner || uy < 0.715 || uy > 0.825) {
-          continue;
-        }
-      }
-
-      if (groupId === "back" && bz > -0.04) {
-        continue;
-      }
-
-      if ((groupId === "quads" || groupId === "hamstrings" || groupId === "adductors") && uy < 0.288) {
-        continue;
-      }
-
+    if (groupId) {
       vertexGroup[i] = groupId;
     }
   }
