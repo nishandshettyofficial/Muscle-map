@@ -1,31 +1,37 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.js";
-import { findSubdivisionByMeshName } from "@/data/anatomyManifest";
+import {
+  findSubdivisionById,
+  findSubdivisionByMeshName,
+} from "@/data/anatomyManifest";
 
 const ECORCHE_PATH = "/models/ecorche.meshopt.glb";
 
 export interface EcorcheAtlas {
-  /** Superficial subdivision ID per welded vertex of human-body ("" if non-muscle / covered). */
-  vertexSubdivision: string[];
-  /** Deep muscle masks per deep subdivision ID (precomputed 0..1 per welded vertex). */
-  deepMasks: Map<string, Float32Array>;
-  /** Builds a smooth 0..1 mask per welded vertex for any subdivision ID. */
-  getMask: (subdivisionId: string | null) => Float32Array;
+  /** Main muscle group ID per welded vertex of human-body ("" if non-muscle / shorts). */
+  vertexGroup: string[];
+  /** Builds a smooth 0..1 mask per welded vertex for any main group or subdivision ID. */
+  getMask: (subdivisionOrGroupId: string | null) => Float32Array;
 }
 
 interface MusclePoint {
   x: number;
   y: number;
   z: number;
-  subId: string;
+  groupId: string;
 }
 
 let cachedAtlasPromise: Promise<EcorcheAtlas | null> | null = null;
 
 function hashCell(cx: number, cy: number, cz: number): number {
-  // Fast integer hash for 3D grid coordinates
   return ((cx * 73856093) ^ (cy * 19349663) ^ (cz * 83492791)) | 0;
+}
+
+export function resolveGroupId(subdivisionOrGroupId: string | null): string | null {
+  if (!subdivisionOrGroupId) return null;
+  const sub = findSubdivisionById(subdivisionOrGroupId);
+  return sub ? sub.groupId : subdivisionOrGroupId;
 }
 
 function loadEcorchePoints(): Promise<{
@@ -107,15 +113,9 @@ function loadEcorchePoints(): Promise<{
                   y = shY + dx * Math.sin(ang) + dy * Math.cos(ang);
                 }
 
-                const pt: MusclePoint = { x, y, z, subId: sub.id };
-                if (sub.layer === "deep") {
-                  let list = deepBySub.get(sub.id);
-                  if (!list) {
-                    list = [];
-                    deepBySub.set(sub.id, list);
-                  }
-                  list.push(pt);
-                } else {
+                const pt: MusclePoint = { x, y, z, groupId: sub.groupId };
+                if (sub.groupId === "glutes") continue;
+                if (sub.layer !== "deep") {
                   superficial.push(pt);
                 }
               }
@@ -157,12 +157,12 @@ function findNearestPoint(
   grid: Map<number, number[]>,
   cellSize: number,
   maxDistSq: number
-): { subId: string; distSq: number } | null {
+): { groupId: string; distSq: number } | null {
   const cx = Math.floor(x / cellSize);
   const cy = Math.floor(y / cellSize);
   const cz = Math.floor(z / cellSize);
   let bestDistSq = maxDistSq;
-  let bestSub: string | null = null;
+  let bestGroup: string | null = null;
 
   for (let dx = -1; dx <= 1; dx++) {
     for (let dy = -1; dy <= 1; dy++) {
@@ -177,14 +177,14 @@ function findNearestPoint(
           const d2 = ddx * ddx + ddy * ddy + ddz * ddz;
           if (d2 < bestDistSq) {
             bestDistSq = d2;
-            bestSub = p.subId;
+            bestGroup = p.groupId;
           }
         }
       }
     }
   }
 
-  return bestSub ? { subId: bestSub, distSq: bestDistSq } : null;
+  return bestGroup ? { groupId: bestGroup, distSq: bestDistSq } : null;
 }
 
 function smoothMask(
@@ -249,7 +249,7 @@ function buildAtlasFromData(
   const cellSize = 0.055;
   const supGrid = buildSpatialGrid(data.superficial, cellSize);
   const weldedCount = adjacency.length;
-  const vertexSubdivision = new Array<string>(weldedCount).fill("");
+  const vertexGroup = new Array<string>(weldedCount).fill("");
 
   const maxDistSq = 0.088 * 0.088;
 
@@ -291,43 +291,32 @@ function buildAtlasFromData(
       maxDistSq
     );
     if (hit) {
-      // Never map glutes or shorts-covered groin muscles onto the 3D surface
-      if (hit.subId.startsWith("gluteus_")) continue;
-      // External oblique aponeurosis (rectus sheath) covers the central lower rectus abdominis in ecorche
-      let mappedId = hit.subId;
-      if (
-        mappedId === "external_oblique" &&
-        Math.abs(ux) < 0.058 &&
-        uy >= 0.555 &&
-        uy <= 0.712 &&
-        uz > 0.01
-      ) {
-        mappedId = "rectus_abdominis";
+      let groupId = hit.groupId;
+      if (groupId === "glutes") continue;
+      // Prevent deep costal insertion of core from bleeding onto the pectoral belly
+      if (groupId === "core" && uy > 0.715 && uz > 0.01) {
+        groupId = "chest";
       }
-      // Prevent deep costal insertion of rectus_abdominis from bleeding onto the pectoral belly
-      if (mappedId === "rectus_abdominis" && uy > 0.715 && uz > 0.01) {
-        mappedId = uy > 0.740 ? "pec_major_sternocostal" : "pec_major_abdominal";
+      // Keep biceps proximal tendon from speckling onto deltoid cap
+      if (groupId === "biceps" && uy > 0.732) {
+        groupId = "shoulders";
       }
-      // Keep biceps long-head proximal tendon inside the shoulder joint from speckling onto deltoid cap
-      if (mappedId.startsWith("biceps_") && uy > 0.732) {
-        mappedId = bz > 0.02 ? "deltoid_anterior" : "deltoid_lateral";
-      }
-      vertexSubdivision[i] = mappedId;
+      vertexGroup[i] = groupId;
     }
   }
 
-  // 2-pass topological majority-vote cleanup (zero per-vertex Map allocations)
+  // 4-pass topological majority-vote cleanup across main muscle groups
   const counts = new Map<string, number>();
-  for (let pass = 0; pass < 2; pass++) {
-    const next = vertexSubdivision.slice();
+  for (let pass = 0; pass < 4; pass++) {
+    const next = vertexGroup.slice();
     for (let i = 0; i < weldedCount; i++) {
-      const cur = vertexSubdivision[i];
+      const cur = vertexGroup[i];
       const nb = adjacency[i];
       if (!cur || nb.length === 0) continue;
       counts.clear();
       let sameCount = 0;
       for (let j = 0; j < nb.length; j++) {
-        const nid = vertexSubdivision[nb[j]];
+        const nid = vertexGroup[nb[j]];
         if (!nid) continue;
         if (nid === cur) sameCount++;
         counts.set(nid, (counts.get(nid) ?? 0) + 1);
@@ -345,76 +334,30 @@ function buildAtlasFromData(
       }
     }
     for (let i = 0; i < weldedCount; i++) {
-      vertexSubdivision[i] = next[i];
+      vertexGroup[i] = next[i];
     }
-  }
-
-  // Precompute deep muscle projections (excluding glutes/shorts/private areas)
-  const deepMasks = new Map<string, Float32Array>();
-  for (const [subId, pts] of data.deepBySub.entries()) {
-    if (subId.startsWith("gluteus_")) continue;
-    const deepGrid = buildSpatialGrid(pts, cellSize);
-    const raw = new Float32Array(weldedCount);
-    const deepMaxDistSq = 0.068 * 0.068;
-    for (let i = 0; i < weldedCount; i++) {
-      const o = i * 3;
-      const wx = weldedPos[o];
-      const wy = weldedPos[o + 1];
-      const wz = weldedPos[o + 2];
-      const ux = (wx - midX) / spanY;
-      const uy = (wy - bounds.min.y) / spanY;
-      const uz = (wz - midZ) / spanY;
-      const bx = Math.abs(wx) / halfWidth;
-      const bz = wz / halfDepth;
-      if (uy > 0.85 || uy < 0.05) continue;
-      const shortsTop = 0.560 - bx * 0.004 + (bz < -0.10 ? 0.016 : 0);
-      const shortsBottom = 0.408 + bx * 0.003;
-      const inShorts = uy >= shortsBottom - 0.006 && uy <= shortsTop + 0.005 && bx < 0.48;
-      if (inShorts) continue;
-
-      const hit = findNearestPoint(
-        ux,
-        uy,
-        uz,
-        pts,
-        deepGrid,
-        cellSize,
-        deepMaxDistSq
-      );
-      if (hit) {
-        const d = Math.sqrt(hit.distSq);
-        raw[i] = 1 - THREE.MathUtils.smoothstep(d, 0.032, 0.068);
-      }
-    }
-    deepMasks.set(subId, smoothMask(raw, adjacency, 2));
   }
 
   const maskCache = new Map<string, Float32Array>();
   const zeroMask = new Float32Array(weldedCount);
 
-  const getMask = (subdivisionId: string | null): Float32Array => {
-    if (!subdivisionId) return zeroMask;
-    const cached = maskCache.get(subdivisionId);
+  const getMask = (subdivisionOrGroupId: string | null): Float32Array => {
+    const groupId = resolveGroupId(subdivisionOrGroupId);
+    if (!groupId || groupId === "glutes") return zeroMask;
+    const cached = maskCache.get(groupId);
     if (cached) return cached;
-
-    const deep = deepMasks.get(subdivisionId);
-    if (deep) {
-      maskCache.set(subdivisionId, deep);
-      return deep;
-    }
 
     const raw = new Float32Array(weldedCount);
     for (let i = 0; i < weldedCount; i++) {
-      if (vertexSubdivision[i] === subdivisionId) raw[i] = 1;
+      if (vertexGroup[i] === groupId) raw[i] = 1;
     }
     const smoothed = smoothMask(raw, adjacency, 2);
-    maskCache.set(subdivisionId, smoothed);
+    maskCache.set(groupId, smoothed);
     return smoothed;
   };
 
   return {
-    vertexSubdivision,
-    deepMasks,
+    vertexGroup,
     getMask,
   };
 }
