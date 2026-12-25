@@ -75,6 +75,13 @@ function loadEcorchePoints(): Promise<{
                 // Normalize into unit-height space
                 let x = (v.x - midX) / spanY;
                 let y = (v.y - box.min.y) / spanY;
+                // Align ecorche torso/chest slightly lower to match bodybuilder pec fold & costal margin
+                if (y > 0.48 && y < 0.86) {
+                  const torsoT =
+                    THREE.MathUtils.smoothstep(y, 0.48, 0.56) *
+                    (1 - THREE.MathUtils.smoothstep(y, 0.78, 0.86));
+                  y -= 0.020 * torsoT;
+                }
                 const rawZ = (v.z - midZ) / spanY;
                 const z = rawZ > 0.01 ? rawZ * 1.18 : rawZ * 1.08;
 
@@ -207,13 +214,14 @@ function smoothMask(
 
 export async function buildEcorcheAtlasForBody(
   weldedPos: Float32Array,
+  weldedNorm: Float32Array,
   adjacency: Int32Array[],
   bounds: THREE.Box3
 ): Promise<EcorcheAtlas | null> {
   if (!cachedAtlasPromise) {
     cachedAtlasPromise = loadEcorchePoints().then((data) => {
       if (!data) return null;
-      return buildAtlasFromData(data, weldedPos, adjacency, bounds);
+      return buildAtlasFromData(data, weldedPos, weldedNorm, adjacency, bounds);
     });
   }
   return cachedAtlasPromise;
@@ -225,6 +233,7 @@ function buildAtlasFromData(
     deepBySub: Map<string, MusclePoint[]>;
   },
   weldedPos: Float32Array,
+  weldedNorm: Float32Array,
   adjacency: Int32Array[],
   bounds: THREE.Box3
 ): EcorcheAtlas {
@@ -267,10 +276,15 @@ function buildAtlasFromData(
     const inShorts = uy >= shortsBottom && uy <= shortsTop && bx < 0.46;
     if (inShorts && bz > -0.12) continue;
 
+    // Offset query slightly inward along skin normal to hit underlying muscle belly cleanly
+    const qx = ux - weldedNorm[o] * 0.010;
+    const qy = uy - weldedNorm[o + 1] * 0.010;
+    const qz = uz - weldedNorm[o + 2] * 0.010;
+
     const hit = findNearestPoint(
-      ux,
-      uy,
-      uz,
+      qx,
+      qy,
+      qz,
       data.superficial,
       supGrid,
       cellSize,
@@ -285,12 +299,52 @@ function buildAtlasFromData(
         mappedId === "external_oblique" &&
         Math.abs(ux) < 0.058 &&
         uy >= 0.555 &&
-        uy <= 0.71 &&
+        uy <= 0.712 &&
         uz > 0.01
       ) {
         mappedId = "rectus_abdominis";
       }
+      // Prevent deep costal insertion of rectus_abdominis from bleeding onto the pectoral belly
+      if (mappedId === "rectus_abdominis" && uy > 0.715 && uz > 0.01) {
+        mappedId = uy > 0.740 ? "pec_major_sternocostal" : "pec_major_abdominal";
+      }
+      // Keep biceps long-head proximal tendon inside the shoulder joint from speckling onto deltoid cap
+      if (mappedId.startsWith("biceps_") && uy > 0.732) {
+        mappedId = bz > 0.02 ? "deltoid_anterior" : "deltoid_lateral";
+      }
       vertexSubdivision[i] = mappedId;
+    }
+  }
+
+  // 4-pass topological majority-vote cleanup to eliminate isolated speckles & streaks
+  for (let pass = 0; pass < 4; pass++) {
+    const next = vertexSubdivision.slice();
+    for (let i = 0; i < weldedCount; i++) {
+      const cur = vertexSubdivision[i];
+      const nb = adjacency[i];
+      if (!cur || nb.length === 0) continue;
+      const counts = new Map<string, number>();
+      let sameCount = 0;
+      for (let j = 0; j < nb.length; j++) {
+        const nid = vertexSubdivision[nb[j]];
+        if (!nid) continue;
+        if (nid === cur) sameCount++;
+        counts.set(nid, (counts.get(nid) ?? 0) + 1);
+      }
+      let bestId = cur;
+      let bestCnt = sameCount;
+      for (const [nid, cnt] of counts.entries()) {
+        if (cnt > bestCnt) {
+          bestCnt = cnt;
+          bestId = nid;
+        }
+      }
+      if (bestId !== cur && bestCnt >= 3) {
+        next[i] = bestId;
+      }
+    }
+    for (let i = 0; i < weldedCount; i++) {
+      vertexSubdivision[i] = next[i];
     }
   }
 

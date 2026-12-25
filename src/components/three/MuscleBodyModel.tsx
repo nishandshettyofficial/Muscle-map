@@ -84,6 +84,7 @@ interface PreparedBody {
   meshes: THREE.Mesh[];
   entries: MeshEntry[];
   weldedPos: Float32Array;
+  weldedNorm: Float32Array;
   vertexToWelded: Int32Array;
   adjacency: Int32Array[];
   material: THREE.MeshStandardMaterial;
@@ -548,9 +549,38 @@ function prepareBody(source: THREE.Group): PreparedBody {
         THREE.MathUtils.smoothstep(bodyX, 0.06, 0.10) *
         (1 - THREE.MathUtils.smoothstep(bodyX, 0.21, 0.25));
       sculpt += quadY * quadX * 0.7;
+
+      // Serratus anterior & external oblique rib-cage ridges
+      const serrY =
+        THREE.MathUtils.smoothstep(bodyY, 0.615, 0.640) *
+        (1 - THREE.MathUtils.smoothstep(bodyY, 0.700, 0.720));
+      const serrX =
+        THREE.MathUtils.smoothstep(bodyX, 0.13, 0.16) *
+        (1 - THREE.MathUtils.smoothstep(bodyX, 0.22, 0.26));
+      const serrRibs = Math.pow(Math.abs(Math.sin((bodyY - bodyX * 0.45) * Math.PI * 26)), 0.5);
+      sculpt += serrY * serrX * serrRibs * 0.55;
     }
 
-    // Fuller 3D-capped deltoids (front, side, rear)
+    // Posterior latissimus dorsi & gastrocnemius calf diamond definition
+    if (bodyZ < -0.06) {
+      const latY =
+        THREE.MathUtils.smoothstep(bodyY, 0.59, 0.63) *
+        (1 - THREE.MathUtils.smoothstep(bodyY, 0.73, 0.77));
+      const latX =
+        THREE.MathUtils.smoothstep(bodyX, 0.08, 0.13) *
+        (1 - THREE.MathUtils.smoothstep(bodyX, 0.23, 0.28));
+      sculpt += latY * latX * 0.75;
+
+      const calfY =
+        THREE.MathUtils.smoothstep(bodyY, 0.155, 0.185) *
+        (1 - THREE.MathUtils.smoothstep(bodyY, 0.245, 0.275));
+      const calfX =
+        THREE.MathUtils.smoothstep(bodyX, 0.08, 0.11) *
+        (1 - THREE.MathUtils.smoothstep(bodyX, 0.19, 0.23));
+      sculpt += calfY * calfX * 0.65;
+    }
+
+    // Fuller 3D-capped deltoids (front, side, rear) & bicep/brachioradialis fullness
     const deltY =
       THREE.MathUtils.smoothstep(bodyY, 0.732, 0.755) *
       (1 - THREE.MathUtils.smoothstep(bodyY, 0.805, 0.825));
@@ -558,6 +588,13 @@ function prepareBody(source: THREE.Group): PreparedBody {
       THREE.MathUtils.smoothstep(bodyX, 0.27, 0.32) *
       (1 - THREE.MathUtils.smoothstep(bodyX, 0.42, 0.48));
     sculpt += deltY * deltX * 0.95;
+
+    if (bodyX > 0.36 && bodyY > 0.53 && bodyY < 0.72) {
+      const armBell =
+        THREE.MathUtils.smoothstep(bodyY, 0.54, 0.58) *
+        (1 - THREE.MathUtils.smoothstep(bodyY, 0.69, 0.72));
+      sculpt += armBell * 0.50;
+    }
 
     if (sculpt > 0.001) {
       const mOff = muscleScale * sculpt;
@@ -609,7 +646,7 @@ function prepareBody(source: THREE.Group): PreparedBody {
     Math.max(Math.abs(bounds.min.z), Math.abs(bounds.max.z)) || 1;
   const spanYAfter = size.y || 1;
 
-  const { weldedCavity } = computeWeldedNormalsAndCavity(
+  const { weldedNorm, weldedCavity } = computeWeldedNormalsAndCavity(
     entries,
     weldedCount,
     weldedPos,
@@ -814,7 +851,7 @@ float bodyY = vBodyData.y;
 float bodyZ = vBodyData.z;
 
 // Soft ZBrush-style clay cavity darkening in anatomical grooves (sharper pro-bodybuilder definition)
-float clayAO = mix(1.06, 0.44, smoothstep(0.46, 0.72, vCavity));
+float clayAO = mix(1.06, 0.42, smoothstep(0.45, 0.72, vCavity));
 diffuseColor.rgb *= clayAO;
 
 // Original compression shorts: clean waistband below navel down to mid-upper thigh
@@ -935,6 +972,7 @@ roughnessFactor = mix(roughnessFactor, 0.30, selMuscleMask * step(0.5, uSelected
     meshes,
     entries,
     weldedPos,
+    weldedNorm,
     vertexToWelded,
     adjacency,
     material,
@@ -966,11 +1004,14 @@ export function MuscleBodyModel({
 
   useEffect(() => {
     let cancelled = false;
-    buildEcorcheAtlasForBody(body.weldedPos, body.adjacency, body.bounds).then(
-      (built) => {
-        if (!cancelled && built) setAtlas(built);
-      }
-    );
+    buildEcorcheAtlasForBody(
+      body.weldedPos,
+      body.weldedNorm,
+      body.adjacency,
+      body.bounds
+    ).then((built) => {
+      if (!cancelled && built) setAtlas(built);
+    });
     return () => {
       cancelled = true;
     };
