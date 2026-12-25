@@ -293,14 +293,73 @@ function buildAtlasFromData(
     if (hit) {
       let groupId = hit.groupId;
       if (groupId === "glutes") continue;
-      // Prevent deep costal insertion of core from bleeding onto the pectoral belly
-      if (groupId === "core" && uy > 0.715 && uz > 0.01) {
-        groupId = "chest";
+
+      // Enforce clean anatomical boundaries on human-body's sculpted grooves
+      // (prevents ecorche costal slips, tendons, or aponeuroses from dripping/spilling)
+      const pecBottom =
+        0.716 + Math.pow(Math.max(0, bx - 0.06), 1.4) * 0.28;
+      const pecTop = 0.806 - bx * 0.04;
+      const pecOuter = 0.258 - Math.max(0, 0.765 - uy) * 0.28;
+      const inPecEnvelope =
+        bz > 0.02 &&
+        bx >= 0.006 &&
+        bx <= pecOuter &&
+        uy >= pecBottom &&
+        uy <= pecTop;
+
+      if (groupId === "chest" && !inPecEnvelope) {
+        if (bz > 0.02 && uy < pecBottom && bx <= 0.26) {
+          groupId = "core";
+        } else if (bx > pecOuter && uy >= 0.718 && uy <= 0.822) {
+          groupId = "shoulders";
+        } else {
+          continue;
+        }
       }
-      // Keep biceps proximal tendon from speckling onto deltoid cap
-      if (groupId === "biceps" && uy > 0.732) {
-        groupId = "shoulders";
+
+      if (groupId === "core") {
+        if (bz <= -0.10) {
+          groupId = "back";
+        } else if (inPecEnvelope) {
+          groupId = "chest";
+        }
       }
+
+      if (groupId === "biceps") {
+        if (uy > 0.728) {
+          groupId = "shoulders";
+        } else if (bx < 0.39 || uy < 0.595) {
+          continue;
+        }
+      }
+
+      if (groupId === "triceps") {
+        if (uy > 0.728) {
+          groupId = "shoulders";
+        } else if (bx < 0.39 || uy < 0.595) {
+          continue;
+        }
+      }
+
+      if (groupId === "forearms" && (uy > 0.605 || uy < 0.455 || bx < 0.44)) {
+        continue;
+      }
+
+      if (groupId === "shoulders") {
+        const deltInner = 0.275 + Math.max(0, 0.78 - uy) * 0.35;
+        if (bx < deltInner || uy < 0.715 || uy > 0.825) {
+          continue;
+        }
+      }
+
+      if (groupId === "back" && bz > -0.04) {
+        continue;
+      }
+
+      if ((groupId === "quads" || groupId === "hamstrings" || groupId === "adductors") && uy < 0.288) {
+        continue;
+      }
+
       vertexGroup[i] = groupId;
     }
   }

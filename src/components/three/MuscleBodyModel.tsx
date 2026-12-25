@@ -821,15 +821,15 @@ float subdivisionMask(float id, float bx, float by, float bz) {
   return 0.0;
 }
 
-// Procedural anatomical striated muscle-fiber color
+// Procedural anatomical striated muscle-fiber color (clean directional fibers, no center pinch)
 vec3 muscleTissueColor(float id, float mask, float bx, float by, float bz, float cavityAO) {
   float coord = 0.0;
   if (id < 4.5) {
-    // Chest: fan radiating from sternum/clavicle toward shoulder
-    coord = atan(by - 0.755, bx - 0.01) * 26.0 + bx * 18.0;
+    // Chest: smooth horizontal-fanning fibers from sternum toward shoulder (no starburst pinch)
+    coord = (by - 0.755 + (by - 0.755) * bx * 1.6) * 240.0;
   } else if (id < 7.5) {
-    // Deltoids: converging downward toward deltoid tuberosity
-    coord = atan(bx - 0.36, 0.84 - by) * 32.0;
+    // Deltoids: clean downward-converging fibers
+    coord = (bx - 0.38 + (0.80 - by) * 0.25) * 230.0;
   } else if (id >= 23.5 && id < 24.5) {
     // Rectus abdominis: vertical fibers
     coord = bx * 260.0;
@@ -841,20 +841,17 @@ vec3 muscleTissueColor(float id, float mask, float bx, float by, float bz, float
     coord = (bx * 0.92 + bz * 0.38) * 240.0;
   }
 
-  float majorBundles = 0.5 + 0.5 * sin(coord + sin(by * 45.0) * 0.8);
-  float fineFibers = 0.5 + 0.5 * sin(coord * 3.1 + by * 28.0);
-  float striation = mix(majorBundles, fineFibers, 0.42);
+  float majorBundles = 0.5 + 0.5 * sin(coord + sin(by * 42.0) * 0.6);
+  float fineFibers = 0.5 + 0.5 * sin(coord * 2.8 + by * 24.0);
+  float striation = mix(majorBundles, fineFibers, 0.40);
 
-  vec3 deepBelly = vec3(0.32, 0.025, 0.025);
-  vec3 brightFiber = vec3(0.76, 0.095, 0.078);
-  vec3 fasciaEdge = vec3(0.82, 0.46, 0.42);
+  vec3 deepBelly = vec3(0.24, 0.015, 0.015);
+  vec3 brightFiber = vec3(0.68, 0.065, 0.055);
 
   vec3 muscleCol = mix(deepBelly, brightFiber, striation);
-  // Subtle pale fascial/tendon sheath near muscle insertion borders
-  float edgeBand = smoothstep(0.12, 0.48, mask) * (1.0 - smoothstep(0.48, 0.88, mask));
-  muscleCol = mix(muscleCol, fasciaEdge, edgeBand * 0.32);
-
-  return muscleCol * cavityAO;
+  // Subtle darker border definition instead of blotchy white fascia
+  float borderDarken = mix(0.84, 1.0, smoothstep(0.05, 0.45, mask));
+  return muscleCol * cavityAO * borderDarken;
 }`
       )
       .replace(
