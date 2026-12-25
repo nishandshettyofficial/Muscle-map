@@ -1,7 +1,8 @@
 import * as THREE from "three";
 
-const ATLAS_META_PATH = "/models/muscle-atlas.json";
-const ATLAS_BIN_PATH = "/models/muscle-atlas.bin";
+const ATLAS_VERSION = "4";
+const ATLAS_META_PATH = `/models/muscle-atlas.json?v=${ATLAS_VERSION}`;
+const ATLAS_BIN_PATH = `/models/muscle-atlas.bin?v=${ATLAS_VERSION}`;
 
 export interface EcorcheAtlas {
   /** Superficial subdivision ID per welded vertex of human-body ("" if non-muscle / covered). */

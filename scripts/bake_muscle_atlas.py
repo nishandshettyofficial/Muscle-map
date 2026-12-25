@@ -272,7 +272,7 @@ def main():
             # Align ecorche torso/chest slightly lower to match bodybuilder pec fold & costal margin
             if 0.48 < y < 0.86:
                 torso_t = smoothstep(0.48, 0.56, y) * (1.0 - smoothstep(0.78, 0.86, y))
-                y -= 0.014 * torso_t
+                y -= 0.024 * torso_t
             raw_z = (-wp.y - ec_mid_z) / ec_span_y
             z = raw_z * 1.18 if raw_z > 0.01 else raw_z * 1.08
 
@@ -377,14 +377,18 @@ def main():
         if (
             sub_id == "external_oblique"
             and abs(ux) < 0.058
-            and 0.555 <= uy <= 0.710
+            and 0.555 <= uy <= 0.712
             and uz > 0.01
         ):
             sub_id = "rectus_abdominis"
 
+        # Prevent deep costal insertion of rectus_abdominis from bleeding onto the pectoral belly
+        if sub_id == "rectus_abdominis" and uy > 0.715 and uz > 0.01:
+            sub_id = "pec_major_sternocostal" if uy > 0.740 else "pec_major_abdominal"
+
         superficial_ids[i] = sub_to_idx[sub_id]
 
-    # 4b. 2-pass topological majority-vote cleanup to remove isolated 1-vertex speckles
+    # 4b. 5-pass topological majority-vote cleanup to remove isolated speckles & streaks
     #     Build vertex adjacency across human-body meshes
     adj = [set() for _ in range(total_hb_verts)]
     for obj, (_, base, _) in zip(human_objs, hb_mesh_offsets):
@@ -394,7 +398,7 @@ def main():
             adj[a].add(b)
             adj[b].add(a)
 
-    for _ in range(2):
+    for _ in range(5):
         next_ids = bytearray(superficial_ids)
         for i in range(total_hb_verts):
             cur = superficial_ids[i]
@@ -411,7 +415,7 @@ def main():
                 counts[nid] = counts.get(nid, 0) + 1
             if counts:
                 best_id, best_cnt = max(counts.items(), key=lambda kv: kv[1])
-                if best_id != cur and same_count <= 1 and best_cnt >= 3:
+                if best_id != cur and best_cnt > same_count and best_cnt >= 3:
                     next_ids[i] = best_id
         superficial_ids = next_ids
 

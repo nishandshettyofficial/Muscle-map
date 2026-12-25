@@ -47,27 +47,27 @@
   "deepOffsets": {
     "gluteus_minimus": {
       "offset": 316731,
-      "count": 22756
+      "count": 22065
     },
     "internal_oblique": {
-      "offset": 430511,
-      "count": 45403
+      "offset": 427056,
+      "count": 43294
     },
     "pec_minor": {
-      "offset": 657526,
-      "count": 24928
+      "offset": 643526,
+      "count": 26672
     },
     "rhomboids": {
-      "offset": 782166,
-      "count": 15499
+      "offset": 776886,
+      "count": 16440
     },
     "transversus_abdominis": {
-      "offset": 859661,
-      "count": 77609
+      "offset": 859086,
+      "count": 71822
     },
     "vastus_intermedius": {
-      "offset": 1247706,
-      "count": 38944
+      "offset": 1218196,
+      "count": 38241
     }
   }
 }
