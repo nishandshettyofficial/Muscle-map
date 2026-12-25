@@ -467,6 +467,50 @@ def main():
     for bm in deep_bms.values():
         bm.free()
 
+    # 7. Align the actual Blender scene objects so Ecorche sits cleanly inside Sketchfab_model
+    for obj, (_, base, count) in zip(human_objs, hb_mesh_offsets):
+        inv_mw = obj.matrix_world.inverted()
+        for idx in range(count):
+            wx, wy, wz = hb_world_verts[base + idx]
+            # Convert Three.js Y-up (x, y, z) -> Blender Z-up (x, -z, y)
+            obj.data.vertices[idx].co = inv_mw @ Vector((wx, -wz, wy))
+        obj.data.update()
+
+    for obj in ecorche_objs:
+        inv_mw = obj.matrix_world.inverted()
+        mw = obj.matrix_world
+        for v in obj.data.vertices:
+            wp = mw @ v.co
+            x = (wp.x - ec_mid_x) / ec_span_y
+            y = (wp.z - ec_min.y) / ec_span_y
+            if 0.48 < y < 0.86:
+                torso_t = smoothstep(0.48, 0.56, y) * (1.0 - smoothstep(0.78, 0.86, y))
+                y -= 0.014 * torso_t
+            raw_z = (-wp.y - ec_mid_z) / ec_span_y
+            z = raw_z * 1.18 if raw_z > 0.01 else raw_z * 1.08
+            if abs(x) < 0.14:
+                x *= 1.10
+
+            side = 1.0 if x > 0 else (-1.0 if x < 0 else 0.0)
+            sh_x, sh_y = 0.105, 0.805
+            arm_dist = abs(x) - sh_x
+            if y > 0.40 and side != 0.0 and arm_dist > 0.0:
+                t = clamp(arm_dist / 0.11, 0.0, 1.0)
+                blend = t * t * (3.0 - 2.0 * t)
+                ang = side * 0.21 * blend
+                dx = x - side * sh_x
+                dy = y - sh_y
+                c, s = math.cos(ang), math.sin(ang)
+                x = side * sh_x + dx * c - dy * s
+                y = sh_y + dx * s + dy * c
+
+            # Map back from normalized unit-height space to posed human-body world space
+            wx = x * p_span_y + p_mid_x
+            wy = y * p_span_y + p_min_y
+            wz = z * p_span_y + p_mid_z
+            v.co = inv_mw @ Vector((wx, -wz, wy))
+        obj.data.update()
+
     bpy.ops.wm.save_as_mainfile(filepath=OUT_BLEND_PATH)
     print(f"Saved {OUT_BIN_PATH} ({os.path.getsize(OUT_BIN_PATH)} bytes), {OUT_META_PATH}, and {OUT_BLEND_PATH}")
 
