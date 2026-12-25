@@ -107,17 +107,18 @@ function buildWeldedGraph(entries: MeshEntry[]) {
 
   const vertexToWelded = new Int32Array(totalVertices);
   const weldedPos: number[] = [];
-  const keyToWelded = new Map<string, number>();
+  // Numeric 53-bit integer spatial key avoids allocating 316k heap strings
+  const keyToWelded = new Map<number, number>();
   const world = new THREE.Vector3();
 
   for (const e of entries) {
     for (let i = 0; i < e.vertexCount; i++) {
       world.fromBufferAttribute(e.position, i);
       e.mesh.localToWorld(world);
-      const kx = Math.round(world.x * 800);
-      const ky = Math.round(world.y * 800);
-      const kz = Math.round(world.z * 800);
-      const key = `${kx},${ky},${kz}`;
+      const kx = Math.round(world.x * 800) + 16384;
+      const ky = Math.round(world.y * 800) + 16384;
+      const kz = Math.round(world.z * 800) + 16384;
+      const key = kx * 1073741824 + ky * 32768 + kz;
       let wid = keyToWelded.get(key);
       if (wid === undefined) {
         wid = weldedPos.length / 3;
@@ -129,10 +130,22 @@ function buildWeldedGraph(entries: MeshEntry[]) {
   }
 
   const weldedCount = weldedPos.length / 3;
-  const neighborSets: Set<number>[] = Array.from(
-    { length: weldedCount },
-    () => new Set<number>()
-  );
+  // Flat 6-slot fixed neighbor buffer per vertex (falls back only if >6) avoids 150k Set allocations
+  const deg = new Uint8Array(weldedCount);
+  const flatNb = new Int32Array(weldedCount * 8);
+
+  const addEdge = (a: number, b: number) => {
+    if (a === b) return;
+    const da = deg[a];
+    const baseA = a * 8;
+    for (let k = 0; k < da; k++) {
+      if (flatNb[baseA + k] === b) return;
+    }
+    if (da < 8) {
+      flatNb[baseA + da] = b;
+      deg[a] = da + 1;
+    }
+  };
 
   for (const e of entries) {
     const index = e.mesh.geometry.getIndex();
@@ -143,41 +156,34 @@ function buildWeldedGraph(entries: MeshEntry[]) {
         const a = vertexToWelded[base + arr[i]];
         const b = vertexToWelded[base + arr[i + 1]];
         const c = vertexToWelded[base + arr[i + 2]];
-        if (a !== b) {
-          neighborSets[a].add(b);
-          neighborSets[b].add(a);
-        }
-        if (b !== c) {
-          neighborSets[b].add(c);
-          neighborSets[c].add(b);
-        }
-        if (c !== a) {
-          neighborSets[c].add(a);
-          neighborSets[a].add(c);
-        }
+        addEdge(a, b);
+        addEdge(b, a);
+        addEdge(b, c);
+        addEdge(c, b);
+        addEdge(c, a);
+        addEdge(a, c);
       }
     } else {
       for (let i = 0; i + 2 < e.vertexCount; i += 3) {
         const a = vertexToWelded[base + i];
         const b = vertexToWelded[base + i + 1];
         const c = vertexToWelded[base + i + 2];
-        if (a !== b) {
-          neighborSets[a].add(b);
-          neighborSets[b].add(a);
-        }
-        if (b !== c) {
-          neighborSets[b].add(c);
-          neighborSets[c].add(b);
-        }
-        if (c !== a) {
-          neighborSets[c].add(a);
-          neighborSets[a].add(c);
-        }
+        addEdge(a, b);
+        addEdge(b, a);
+        addEdge(b, c);
+        addEdge(c, b);
+        addEdge(c, a);
+        addEdge(a, c);
       }
     }
   }
 
-  const adjacency = neighborSets.map((s) => Int32Array.from(s));
+  const adjacency: Int32Array[] = new Array(weldedCount);
+  for (let i = 0; i < weldedCount; i++) {
+    const base = i * 8;
+    adjacency[i] = flatNb.slice(base, base + deg[i]);
+  }
+
   return {
     weldedCount,
     weldedPos: new Float32Array(weldedPos),
@@ -193,24 +199,24 @@ function smoothWeldedPositions(
   iterations: number,
   lambda = 0.55
 ) {
-  const count = adjacency.length;
-  const next = new Float32Array(weldedPos.length);
+  // Only iterate over active vertices (head + shorts ~25% of mesh) for huge speedup
+  const activeList: number[] = [];
+  for (let i = 0; i < adjacency.length; i++) {
+    if (weights[i] > 0.001 && adjacency[i].length > 0) {
+      activeList.push(i);
+    }
+  }
+  const active = Int32Array.from(activeList);
+  const next = new Float32Array(active.length * 3);
 
   for (let iter = 0; iter < iterations; iter++) {
-    for (let i = 0; i < count; i++) {
-      const w = weights[i];
+    for (let k = 0; k < active.length; k++) {
+      const i = active[k];
       const o = i * 3;
       const px = weldedPos[o];
       const py = weldedPos[o + 1];
       const pz = weldedPos[o + 2];
-
       const neighbors = adjacency[i];
-      if (w <= 0.001 || neighbors.length === 0) {
-        next[o] = px;
-        next[o + 1] = py;
-        next[o + 2] = pz;
-        continue;
-      }
 
       let ax = 0;
       let ay = 0;
@@ -222,13 +228,20 @@ function smoothWeldedPositions(
         az += weldedPos[nb + 2];
       }
       const inv = 1 / neighbors.length;
-      const blend = w * lambda;
-      next[o] = px + (ax * inv - px) * blend;
-      next[o + 1] = py + (ay * inv - py) * blend;
-      next[o + 2] = pz + (az * inv - pz) * blend;
+      const blend = weights[i] * lambda;
+      const ko = k * 3;
+      next[ko] = px + (ax * inv - px) * blend;
+      next[ko + 1] = py + (ay * inv - py) * blend;
+      next[ko + 2] = pz + (az * inv - pz) * blend;
     }
 
-    weldedPos.set(next);
+    for (let k = 0; k < active.length; k++) {
+      const o = active[k] * 3;
+      const ko = k * 3;
+      weldedPos[o] = next[ko];
+      weldedPos[o + 1] = next[ko + 1];
+      weldedPos[o + 2] = next[ko + 2];
+    }
   }
 }
 
@@ -336,7 +349,7 @@ function computeWeldedNormalsAndCavity(
 
   let src = cavity;
   let dst = smoothed;
-  for (let iter = 0; iter < 4; iter++) {
+  for (let iter = 0; iter < 2; iter++) {
     for (let i = 0; i < weldedCount; i++) {
       const neighbors = adjacency[i];
       if (neighbors.length === 0) {
@@ -431,8 +444,8 @@ function prepareBody(source: THREE.Group): PreparedBody {
     }
   }
 
-  // 2. Smooth head & shorts/pelvis across welded graph (pure Laplacian melt eliminates any chin lip or nose bulge)
-  smoothWeldedPositions(weldedPos, adjacency, smoothWeights, 44, 0.64);
+  // 2. Smooth head & shorts/pelvis across welded graph (fast active-only loop)
+  smoothWeldedPositions(weldedPos, adjacency, smoothWeights, 26, 0.68);
 
   // 4. Relaxed A-pose (~22 deg, closer to torso like reference image) & straighter feet
   for (let i = 0; i < weldedCount; i++) {

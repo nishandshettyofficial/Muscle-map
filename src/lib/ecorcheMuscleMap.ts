@@ -66,8 +66,8 @@ function loadEcorchePoints(): Promise<{
               const pos = mesh.geometry.getAttribute("position");
               if (!pos) return;
 
-              // Subsample slightly if huge, keeping dense organic coverage (stride 1 or 2)
-              const stride = pos.count > 4000 ? 2 : 1;
+              // Subsample dense meshes to keep lookup fast with full anatomical coverage
+              const stride = pos.count > 2000 ? 3 : 1;
               for (let i = 0; i < pos.count; i += stride) {
                 v.fromBufferAttribute(pos, i);
                 mesh.localToWorld(v);
@@ -164,9 +164,9 @@ function findNearestPoint(
   let bestDistSq = maxDistSq;
   let bestSub: string | null = null;
 
-  for (let dx = -2; dx <= 2; dx++) {
-    for (let dy = -2; dy <= 2; dy++) {
-      for (let dz = -2; dz <= 2; dz++) {
+  for (let dx = -1; dx <= 1; dx++) {
+    for (let dy = -1; dy <= 1; dy++) {
+      for (let dz = -1; dz <= 1; dz++) {
         const bucket = grid.get(hashCell(cx + dx, cy + dy, cz + dz));
         if (!bucket) continue;
         for (let k = 0; k < bucket.length; k++) {
@@ -246,12 +246,12 @@ function buildAtlasFromData(
   const halfDepth =
     Math.max(Math.abs(bounds.min.z), Math.abs(bounds.max.z)) || 1;
 
-  const cellSize = 0.032;
+  const cellSize = 0.055;
   const supGrid = buildSpatialGrid(data.superficial, cellSize);
   const weldedCount = adjacency.length;
   const vertexSubdivision = new Array<string>(weldedCount).fill("");
 
-  const maxDistSq = 0.095 * 0.095;
+  const maxDistSq = 0.088 * 0.088;
 
   for (let i = 0; i < weldedCount; i++) {
     const o = i * 3;
@@ -316,14 +316,15 @@ function buildAtlasFromData(
     }
   }
 
-  // 4-pass topological majority-vote cleanup to eliminate isolated speckles & streaks
-  for (let pass = 0; pass < 4; pass++) {
+  // 2-pass topological majority-vote cleanup (zero per-vertex Map allocations)
+  const counts = new Map<string, number>();
+  for (let pass = 0; pass < 2; pass++) {
     const next = vertexSubdivision.slice();
     for (let i = 0; i < weldedCount; i++) {
       const cur = vertexSubdivision[i];
       const nb = adjacency[i];
       if (!cur || nb.length === 0) continue;
-      const counts = new Map<string, number>();
+      counts.clear();
       let sameCount = 0;
       for (let j = 0; j < nb.length; j++) {
         const nid = vertexSubdivision[nb[j]];
