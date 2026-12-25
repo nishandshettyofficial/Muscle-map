@@ -467,13 +467,47 @@ def main():
     for bm in deep_bms.values():
         bm.free()
 
-    # 7. Align the actual Blender scene objects so Ecorche sits cleanly inside Sketchfab_model
+    # 7. Align & style Blender scene objects so muscle-map.blend matches the website look
+    #    Create Studio Clay and Charcoal Compression Shorts materials
+    clay_mat = bpy.data.materials.new(name="StudioClay")
+    clay_mat.use_nodes = True
+    clay_bsdf = clay_mat.node_tree.nodes.get("Principled BSDF")
+    if clay_bsdf:
+        clay_bsdf.inputs["Base Color"].default_value = (0.20, 0.21, 0.22, 1.0)
+        clay_bsdf.inputs["Roughness"].default_value = 0.48
+
+    shorts_mat = bpy.data.materials.new(name="CharcoalShorts")
+    shorts_mat.use_nodes = True
+    shorts_bsdf = shorts_mat.node_tree.nodes.get("Principled BSDF")
+    if shorts_bsdf:
+        shorts_bsdf.inputs["Base Color"].default_value = (0.018, 0.019, 0.022, 1.0)
+        shorts_bsdf.inputs["Roughness"].default_value = 0.84
+
     for obj, (_, base, count) in zip(human_objs, hb_mesh_offsets):
         inv_mw = obj.matrix_world.inverted()
         for idx in range(count):
             wx, wy, wz = hb_world_verts[base + idx]
-            # Convert Three.js Y-up (x, y, z) -> Blender Z-up (x, -z, y)
             obj.data.vertices[idx].co = inv_mw @ Vector((wx, -wz, wy))
+
+        obj.data.materials.clear()
+        obj.data.materials.append(clay_mat)
+        obj.data.materials.append(shorts_mat)
+
+        # Assign shorts material to faces inside the compression shorts region
+        for poly in obj.data.polygons:
+            poly.use_smooth = True
+            cx = sum(hb_world_verts[base + vi][0] for vi in poly.vertices) / len(poly.vertices)
+            cy = sum(hb_world_verts[base + vi][1] for vi in poly.vertices) / len(poly.vertices)
+            cz = sum(hb_world_verts[base + vi][2] for vi in poly.vertices) / len(poly.vertices)
+            bx = abs(cx) / p_half_w
+            by = (cy - p_min_y) / p_span_y
+            bz = cz / p_half_d
+            s_top = 0.562 - bx * 0.012 + (0.022 if bz < -0.10 else 0.0)
+            s_bot = 0.408 + bx * 0.006
+            if s_bot <= by <= s_top and bx < 0.46:
+                poly.material_index = 1
+            else:
+                poly.material_index = 0
         obj.data.update()
 
     for obj in ecorche_objs:
@@ -504,12 +538,42 @@ def main():
                 x = side * sh_x + dx * c - dy * s
                 y = sh_y + dx * s + dy * c
 
-            # Map back from normalized unit-height space to posed human-body world space
             wx = x * p_span_y + p_mid_x
             wy = y * p_span_y + p_min_y
             wz = z * p_span_y + p_mid_z
             v.co = inv_mw @ Vector((wx, -wz, wy))
         obj.data.update()
+        # Keep Ecorche hidden by default in viewport so clean clay body matches website
+        obj.hide_set(True)
+
+    # Dark studio background + 3-point studio lighting matching website
+    world = bpy.data.worlds.get("World") or bpy.data.worlds.new("World")
+    bpy.context.scene.world = world
+    world.use_nodes = True
+    bg = world.node_tree.nodes.get("Background")
+    if bg:
+        bg.inputs["Color"].default_value = (0.008, 0.009, 0.011, 1.0)
+        bg.inputs["Strength"].default_value = 1.0
+
+    for name, loc, energy in [
+        ("KeyLight", (-1.5, -3.4, 4.6), 320.0),
+        ("FillLight", (3.4, -2.6, 1.2), 95.0),
+        ("RimLight", (0.0, 3.8, 3.2), 210.0),
+    ]:
+        ldata = bpy.data.lights.new(name=name, type="AREA")
+        ldata.energy = energy
+        ldata.size = 2.5
+        lobj = bpy.data.objects.new(name=name, object_data=ldata)
+        lobj.location = loc
+        direction = Vector((0.0, 0.0, 0.0)) - lobj.location
+        lobj.rotation_euler = direction.to_track_quat("-Z", "Y").to_euler()
+        bpy.context.scene.collection.objects.link(lobj)
+
+    for area in bpy.context.screen.areas:
+        if area.type == "VIEW_3D":
+            for space in area.spaces:
+                if space.type == "VIEW_3D":
+                    space.shading.type = "MATERIAL"
 
     bpy.ops.wm.save_as_mainfile(filepath=OUT_BLEND_PATH)
     print(f"Saved {OUT_BIN_PATH} ({os.path.getsize(OUT_BIN_PATH)} bytes), {OUT_META_PATH}, and {OUT_BLEND_PATH}")
