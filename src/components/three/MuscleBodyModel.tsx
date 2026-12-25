@@ -423,10 +423,10 @@ function prepareBody(source: THREE.Group): PreparedBody {
       }
     }
 
-    // 2. Smooth out sculpted brief seams in pelvis/groin/upper-thigh (higher at back waistband)
-    if (ny >= 0.425 && ny <= 0.582 && absNx < 0.43) {
-      const topFade = 1 - THREE.MathUtils.smoothstep(ny, 0.562, 0.582);
-      const botFade = THREE.MathUtils.smoothstep(ny, 0.425, 0.445);
+    // 2. Smooth out sculpted brief seams & groin contour so compression shorts look clean and natural
+    if (ny >= 0.412 && ny <= 0.578 && absNx < 0.44) {
+      const topFade = 1 - THREE.MathUtils.smoothstep(ny, 0.558, 0.578);
+      const botFade = THREE.MathUtils.smoothstep(ny, 0.412, 0.432);
       smoothWeights[i] = Math.max(smoothWeights[i], 1.0 * topFade * botFade);
     }
   }
@@ -603,22 +603,22 @@ function prepareBody(source: THREE.Group): PreparedBody {
       weldedPos[o + 2] += preNorm[o + 2] * mOff;
     }
 
-    // 5b. Compression shorts physical 3D thickness & waistband/hem relief
-    const shortsTop = 0.562 - bodyX * 0.012 + (1 - THREE.MathUtils.smoothstep(bodyZ, -0.25, 0.10)) * 0.022;
-    const shortsBottom = 0.408 + bodyX * 0.006;
-    const inX = 1 - THREE.MathUtils.smoothstep(bodyX, 0.46, 0.49);
-    const topMask = 1 - THREE.MathUtils.smoothstep(bodyY, shortsTop - 0.003, shortsTop + 0.003);
-    const botMask = THREE.MathUtils.smoothstep(bodyY, shortsBottom - 0.003, shortsBottom + 0.003);
+    // 5b. Compression shorts physical 3D thickness & waistband/hem relief (smooth hugging transition)
+    const shortsTop = 0.560 - bodyX * 0.004 + (1 - THREE.MathUtils.smoothstep(bodyZ, -0.25, 0.10)) * 0.016;
+    const shortsBottom = 0.408 + bodyX * 0.003;
+    const inX = 1 - THREE.MathUtils.smoothstep(bodyX, 0.47, 0.50);
+    const topMask = 1 - THREE.MathUtils.smoothstep(bodyY, shortsTop - 0.008, shortsTop + 0.008);
+    const botMask = THREE.MathUtils.smoothstep(bodyY, shortsBottom - 0.008, shortsBottom + 0.008);
     const mask = topMask * botMask * inX;
 
     if (mask > 0.001) {
       const waistbandBoost =
-        THREE.MathUtils.smoothstep(bodyY, shortsTop - 0.016, shortsTop - 0.010) *
+        THREE.MathUtils.smoothstep(bodyY, shortsTop - 0.015, shortsTop - 0.010) *
         (1 - THREE.MathUtils.smoothstep(bodyY, shortsTop - 0.003, shortsTop + 0.001));
       const hemBoost =
         THREE.MathUtils.smoothstep(bodyY, shortsBottom + 0.002, shortsBottom + 0.006) *
-        (1 - THREE.MathUtils.smoothstep(bodyY, shortsBottom + 0.012, shortsBottom + 0.016));
-      const offset = thicknessScale * mask * (1.0 + 0.65 * Math.max(waistbandBoost, hemBoost));
+        (1 - THREE.MathUtils.smoothstep(bodyY, shortsBottom + 0.011, shortsBottom + 0.015));
+      const offset = preSpanY * 0.0007 * mask * (1.0 + 0.5 * Math.max(waistbandBoost, hemBoost));
       weldedPos[o] += preNorm[o] * offset;
       weldedPos[o + 1] += preNorm[o + 1] * offset;
       weldedPos[o + 2] += preNorm[o + 2] * offset;
@@ -854,48 +854,44 @@ float bodyZ = vBodyData.z;
 float clayAO = mix(1.06, 0.42, smoothstep(0.45, 0.72, vCavity));
 diffuseColor.rgb *= clayAO;
 
-// Original compression shorts: clean waistband below navel down to mid-upper thigh
-float shortsTop = 0.562 - bodyX * 0.012 + (1.0 - smoothstep(-0.25, 0.10, bodyZ)) * 0.022;
-float shortsBottom = 0.408 + bodyX * 0.006;
-float inShortsX = 1.0 - smoothstep(0.46, 0.49, bodyX);
+// Original compression shorts: clean level waistband below navel down to mid-upper thigh
+float shortsTop = 0.560 - bodyX * 0.004 + (1.0 - smoothstep(-0.25, 0.10, bodyZ)) * 0.016;
+float shortsBottom = 0.408 + bodyX * 0.003;
+float inShortsX = 1.0 - smoothstep(0.47, 0.50, bodyX);
 float shortsMask = (1.0 - smoothstep(shortsTop - 0.0025, shortsTop + 0.0025, bodyY))
   * smoothstep(shortsBottom - 0.0025, shortsBottom + 0.0025, bodyY)
   * inShortsX;
 
-float waistband = smoothstep(shortsTop - 0.016, shortsTop - 0.012, bodyY)
+float waistband = smoothstep(shortsTop - 0.015, shortsTop - 0.011, bodyY)
   * (1.0 - smoothstep(shortsTop - 0.002, shortsTop + 0.001, bodyY));
 float hem = smoothstep(shortsBottom + 0.002, shortsBottom + 0.005, bodyY)
-  * (1.0 - smoothstep(shortsBottom + 0.012, shortsBottom + 0.015, bodyY));
-float centerStitch = smoothstep(0.008, 0.002, bodyX) * smoothstep(0.0, 0.25, bodyZ)
-  * (1.0 - smoothstep(0.48, 0.53, bodyY));
-float sideSeam = (1.0 - smoothstep(0.01, 0.05, abs(bodyZ))) * smoothstep(0.18, 0.25, bodyX);
+  * (1.0 - smoothstep(shortsBottom + 0.011, shortsBottom + 0.014, bodyY));
+float sideSeam = (1.0 - smoothstep(0.01, 0.04, abs(bodyZ))) * smoothstep(0.20, 0.28, bodyX);
 float seamLine = max(
   max(
-    smoothstep(shortsTop - 0.017, shortsTop - 0.015, bodyY) * (1.0 - smoothstep(shortsTop - 0.015, shortsTop - 0.013, bodyY)),
-    smoothstep(shortsBottom + 0.012, shortsBottom + 0.014, bodyY) * (1.0 - smoothstep(shortsBottom + 0.014, shortsBottom + 0.016, bodyY))
+    smoothstep(shortsTop - 0.016, shortsTop - 0.014, bodyY) * (1.0 - smoothstep(shortsTop - 0.014, shortsTop - 0.012, bodyY)),
+    smoothstep(shortsBottom + 0.011, shortsBottom + 0.013, bodyY) * (1.0 - smoothstep(shortsBottom + 0.013, shortsBottom + 0.015, bodyY))
   ),
-  max(centerStitch, sideSeam) * 0.45
+  sideSeam * 0.40
 );
 
 // Subtle contact shadow right above waistband & below leg hem
-float contactAO = (1.0 - 0.16 * smoothstep(shortsTop + 0.009, shortsTop, bodyY) * step(shortsTop, bodyY) * inShortsX)
-  * (1.0 - 0.18 * smoothstep(shortsBottom - 0.009, shortsBottom, bodyY) * step(bodyY, shortsBottom) * inShortsX);
+float contactAO = (1.0 - 0.14 * smoothstep(shortsTop + 0.008, shortsTop, bodyY) * step(shortsTop, bodyY) * inShortsX)
+  * (1.0 - 0.16 * smoothstep(shortsBottom - 0.008, shortsBottom, bodyY) * step(bodyY, shortsBottom) * inShortsX);
 diffuseColor.rgb *= contactAO;
 
-float shortsCavity = mix(1.04, 0.78, smoothstep(0.48, 0.78, vCavity));
-vec3 shortsBase = vec3(0.014, 0.015, 0.017) * shortsCavity;
-vec3 shortsBand = vec3(0.024, 0.026, 0.029);
+float shortsCavity = mix(1.03, 0.84, smoothstep(0.48, 0.78, vCavity));
+vec3 shortsBase = vec3(0.015, 0.016, 0.019) * shortsCavity;
+vec3 shortsBand = vec3(0.025, 0.027, 0.031);
 vec3 shortsColor = mix(shortsBase, shortsBand, max(waistband, hem) * 0.65);
 shortsColor = mix(shortsColor, vec3(0.007, 0.008, 0.009), seamLine * 0.75);
 diffuseColor.rgb = mix(diffuseColor.rgb, shortsColor, shortsMask);
 
-// Organic 3D anatomical muscle-fiber hover & selection highlights (from real ecorche meshes)
-float hoverMask = clamp(vHoverMask, 0.0, 1.0);
-float selectMask = clamp(vSelectMask, 0.0, 1.0);
-float allowHoverOnShorts = (uHoveredSubdivision >= 34.5 && uHoveredSubdivision <= 37.5 && bodyZ < -0.10) ? 1.0 : 0.0;
-float allowSelectOnShorts = (uSelectedSubdivision >= 34.5 && uSelectedSubdivision <= 37.5 && bodyZ < -0.10) ? 1.0 : 0.0;
-hoverMask *= mix(1.0 - shortsMask, 1.0, allowHoverOnShorts);
-selectMask *= mix(1.0 - shortsMask, 1.0, allowSelectOnShorts);
+// Organic 3D anatomical muscle-fiber hover & selection highlights — NEVER highlight shorts, private areas, or glutes
+float hoverMask = clamp(vHoverMask, 0.0, 1.0) * (1.0 - shortsMask);
+float selectMask = clamp(vSelectMask, 0.0, 1.0) * (1.0 - shortsMask);
+if (uHoveredSubdivision >= 34.5 && uHoveredSubdivision <= 37.5) hoverMask = 0.0;
+if (uSelectedSubdivision >= 34.5 && uSelectedSubdivision <= 37.5) selectMask = 0.0;
 
 if (uHoveredSubdivision > 0.5 && abs(uHoveredSubdivision - uSelectedSubdivision) > 0.25) {
   vec3 hoverMuscle = muscleTissueColor(uHoveredSubdivision, hoverMask, bodyX, bodyY, bodyZ, clayAO);
@@ -909,19 +905,18 @@ if (uSelectedSubdivision > 0.5) {
       .replace(
         "#include <roughnessmap_fragment>",
         `#include <roughnessmap_fragment>
-float sTop = 0.562 - abs(vBodyData.x) * 0.012 + (1.0 - smoothstep(-0.25, 0.10, vBodyData.z)) * 0.022;
-float sBot = 0.408 + abs(vBodyData.x) * 0.006;
+float sTop = 0.560 - abs(vBodyData.x) * 0.004 + (1.0 - smoothstep(-0.25, 0.10, vBodyData.z)) * 0.016;
+float sBot = 0.408 + abs(vBodyData.x) * 0.003;
 float sMask = (1.0 - smoothstep(sTop - 0.0025, sTop + 0.0025, vBodyData.y))
   * smoothstep(sBot - 0.0025, sBot + 0.0025, vBodyData.y)
-  * (1.0 - smoothstep(0.46, 0.49, abs(vBodyData.x)));
+  * (1.0 - smoothstep(0.47, 0.50, abs(vBodyData.x)));
 roughnessFactor = mix(roughnessFactor, 0.84, sMask);
-float selMuscleMask = clamp(vSelectMask, 0.0, 1.0);
-float allowSelR = (uSelectedSubdivision >= 34.5 && uSelectedSubdivision <= 37.5 && vBodyData.z < -0.10) ? 1.0 : 0.0;
-selMuscleMask *= mix(1.0 - sMask, 1.0, allowSelR);
+float selMuscleMask = clamp(vSelectMask, 0.0, 1.0) * (1.0 - sMask);
+if (uSelectedSubdivision >= 34.5 && uSelectedSubdivision <= 37.5) selMuscleMask = 0.0;
 roughnessFactor = mix(roughnessFactor, 0.30, selMuscleMask * step(0.5, uSelectedSubdivision));`
       );
   };
-  material.customProgramCacheKey = () => "muscle-map-organic-ecorche-v6";
+  material.customProgramCacheKey = () => "muscle-map-organic-shorts-v7";
 
   for (const e of entries) {
     const bodyData = new Float32Array(e.vertexCount * 4);

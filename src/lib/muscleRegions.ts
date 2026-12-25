@@ -39,13 +39,10 @@ export function classifyMuscleSubdivision(
   // Head, neck & feet
   if (ny > 0.845 || ny < 0.055) return null;
 
-  // Compression shorts coverage: front/side/groin area is covered & non-selectable
-  const shortsTop = 0.562 - absX * 0.012 + (nz < -0.05 ? 0.022 : 0);
-  const shortsBottom = 0.408 + absX * 0.006;
-  if (ny >= shortsBottom && ny <= shortsTop && absX < 0.44) {
-    if (nz < -0.15 && ny >= 0.455) {
-      return ny > 0.528 && absX > 0.16 ? "gluteus_medius" : "gluteus_maximus";
-    }
+  // Compression shorts coverage: entire shorts area (front, groin, sides, and back/glutes) is non-selectable
+  const shortsTop = 0.560 - absX * 0.004 + (nz < -0.05 ? 0.016 : 0);
+  const shortsBottom = 0.408 + absX * 0.003;
+  if (ny >= shortsBottom - 0.005 && ny <= shortsTop + 0.005 && absX < 0.48) {
     return null;
   }
 

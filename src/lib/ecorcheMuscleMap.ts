@@ -270,11 +270,11 @@ function buildAtlasFromData(
     if (uy > 0.855 || uy < 0.048) continue;
     if (uy < 0.485 && bx > 0.78) continue;
 
-    // Protect private parts / anterior & side compression shorts
-    const shortsTop = 0.562 - bx * 0.012 + (bz < -0.10 ? 0.022 : 0);
-    const shortsBottom = 0.408 + bx * 0.006;
-    const inShorts = uy >= shortsBottom && uy <= shortsTop && bx < 0.46;
-    if (inShorts && bz > -0.12) continue;
+    // Protect entire compression shorts region (private parts, groin, hips, and glutes)
+    const shortsTop = 0.560 - bx * 0.004 + (bz < -0.10 ? 0.016 : 0);
+    const shortsBottom = 0.408 + bx * 0.003;
+    const inShorts = uy >= shortsBottom - 0.006 && uy <= shortsTop + 0.005 && bx < 0.48;
+    if (inShorts) continue;
 
     // Offset query slightly inward along skin normal to hit underlying muscle belly cleanly
     const qx = ux - weldedNorm[o] * 0.010;
@@ -291,8 +291,8 @@ function buildAtlasFromData(
       maxDistSq
     );
     if (hit) {
-      // Only allow glutes on the rear of the shorts
-      if (inShorts && !hit.subId.startsWith("gluteus_")) continue;
+      // Never map glutes or shorts-covered groin muscles onto the 3D surface
+      if (hit.subId.startsWith("gluteus_")) continue;
       // External oblique aponeurosis (rectus sheath) covers the central lower rectus abdominis in ecorche
       let mappedId = hit.subId;
       if (
@@ -348,9 +348,10 @@ function buildAtlasFromData(
     }
   }
 
-  // Precompute deep muscle projections
+  // Precompute deep muscle projections (excluding glutes/shorts/private areas)
   const deepMasks = new Map<string, Float32Array>();
   for (const [subId, pts] of data.deepBySub.entries()) {
+    if (subId.startsWith("gluteus_")) continue;
     const deepGrid = buildSpatialGrid(pts, cellSize);
     const raw = new Float32Array(weldedCount);
     const deepMaxDistSq = 0.068 * 0.068;
@@ -365,10 +366,10 @@ function buildAtlasFromData(
       const bx = Math.abs(wx) / halfWidth;
       const bz = wz / halfDepth;
       if (uy > 0.85 || uy < 0.05) continue;
-      const shortsTop = 0.562 - bx * 0.012 + (bz < -0.10 ? 0.022 : 0);
-      const shortsBottom = 0.408 + bx * 0.006;
-      const inShorts = uy >= shortsBottom && uy <= shortsTop && bx < 0.46;
-      if (inShorts && !(subId === "gluteus_minimus" && bz < -0.12)) continue;
+      const shortsTop = 0.560 - bx * 0.004 + (bz < -0.10 ? 0.016 : 0);
+      const shortsBottom = 0.408 + bx * 0.003;
+      const inShorts = uy >= shortsBottom - 0.006 && uy <= shortsTop + 0.005 && bx < 0.48;
+      if (inShorts) continue;
 
       const hit = findNearestPoint(
         ux,
