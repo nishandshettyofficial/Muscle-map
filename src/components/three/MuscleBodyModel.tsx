@@ -966,7 +966,7 @@ export function MuscleBodyModel({
 
   useEffect(() => {
     let cancelled = false;
-    buildEcorcheAtlasForBody(body.weldedPos, body.adjacency, body.bounds).then(
+    buildEcorcheAtlasForBody(body.vertexToWelded, body.adjacency).then(
       (built) => {
         if (!cancelled && built) setAtlas(built);
       }
