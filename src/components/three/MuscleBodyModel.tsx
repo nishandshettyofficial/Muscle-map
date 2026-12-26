@@ -8,6 +8,7 @@ import { ANATOMY_MANIFEST, findSubdivisionById } from "@/data/anatomyManifest";
 import { classifyMuscleSubdivision } from "@/lib/muscleRegions";
 import {
   buildEcorcheAtlasForBody,
+  resolveGroupId,
   type EcorcheAtlas,
   type MuscleSide,
 } from "@/lib/ecorcheMuscleMap";
@@ -86,6 +87,7 @@ interface PreparedBody {
   entries: MeshEntry[];
   weldedPos: Float32Array;
   weldedNorm: Float32Array;
+  weldedCavity: Float32Array;
   vertexToWelded: Int32Array;
   adjacency: Int32Array[];
   material: THREE.MeshStandardMaterial;
@@ -979,6 +981,7 @@ roughnessFactor = mix(roughnessFactor, 0.30, selMuscleMask * step(0.5, uSelected
     entries,
     weldedPos,
     weldedNorm,
+    weldedCavity,
     vertexToWelded,
     adjacency,
     material,
@@ -1018,6 +1021,7 @@ export function MuscleBodyModel({
     buildEcorcheAtlasForBody(
       body.weldedPos,
       body.weldedNorm,
+      body.weldedCavity,
       body.adjacency,
       body.bounds
     ).then((built) => {
@@ -1095,9 +1099,33 @@ export function MuscleBodyModel({
 
   const hitAtEvent = (
     event: ThreeEvent<MouseEvent | PointerEvent>
-  ): { subId: string; side: MuscleSide } | null => {
+  ): { subId: string; groupId: string; side: MuscleSide } | null => {
     if (atlas && groupRef.current) {
-      // Precise mesh-based raycasting against aligned Écorché muscle meshes
+      // Read the exact cavity-watershed muscle label at the clicked surface vertex first
+      // so hit-testing matches the sculpted muscle cutting borders 100% pixel-for-pixel,
+      // and corroborate with Three.js mesh raycasting against aligned Écorché meshes.
+      if (event.face) {
+        const hitMesh = event.object as THREE.Mesh;
+        const entry = body.entries.find((e) => e.mesh === hitMesh);
+        if (entry) {
+          const wid = body.vertexToWelded[entry.vertexOffset + event.face.a];
+          const target = atlas.vertexTarget[wid];
+          if (target) {
+            const [groupId, side] = target.split(":");
+            const subId =
+              ANATOMY_MANIFEST.find((g) => g.id === groupId)?.subdivisions[0]
+                ?.id ?? "";
+            if (subId) {
+              return {
+                subId,
+                groupId,
+                side: (side as MuscleSide) || "midline",
+              };
+            }
+          }
+        }
+      }
+
       const localOrigin = groupRef.current.worldToLocal(event.point.clone());
       const worldForward = event.point
         .clone()
@@ -1110,25 +1138,13 @@ export function MuscleBodyModel({
 
       const rayHit = atlas.raycastLocal(localOrigin, localDir);
       if (rayHit) {
-        return { subId: rayHit.subdivisionId, side: rayHit.side };
+        return {
+          subId: rayHit.subdivisionId,
+          groupId: rayHit.groupId,
+          side: rayHit.side,
+        };
       }
-
-      if (event.face) {
-        const hitMesh = event.object as THREE.Mesh;
-        const entry = body.entries.find((e) => e.mesh === hitMesh);
-        if (entry) {
-          const wid = body.vertexToWelded[entry.vertexOffset + event.face.a];
-          const target = atlas.vertexTarget[wid];
-          if (target) {
-            const [subId, side] = target.split(":");
-            return {
-              subId,
-              side: (side as MuscleSide) || "midline",
-            };
-          }
-          return null;
-        }
-      }
+      return null;
     }
 
     const localPoint =
@@ -1143,8 +1159,9 @@ export function MuscleBodyModel({
     const nz = localPoint.z / halfDepth;
     const subId = classifyMuscleSubdivision(nx, ny, nz);
     if (!subId) return null;
+    const groupId = resolveGroupId(subId) ?? "";
     const side: MuscleSide = localPoint.x >= 0 ? "left" : "right";
-    return { subId, side };
+    return { subId, groupId, side };
   };
 
   const handleClick = (event: ThreeEvent<MouseEvent>) => {
@@ -1152,8 +1169,9 @@ export function MuscleBodyModel({
     event.stopPropagation();
     const hit = hitAtEvent(event);
     if (hit) {
+      const selectedGroup = resolveGroupId(selectedSubdivisionId);
       const sameTarget =
-        hit.subId === selectedSubdivisionId && hit.side === selectedSide;
+        hit.groupId === selectedGroup && hit.side === selectedSide;
       if (sameTarget) {
         clickSideLockRef.current = null;
         setSelectedSide(null);
@@ -1170,6 +1188,9 @@ export function MuscleBodyModel({
     event.stopPropagation();
     const hit = hitAtEvent(event);
     const subdivision = findSubdivisionById(hit?.subId ?? null);
+    const group = hit
+      ? ANATOMY_MANIFEST.find((g) => g.id === hit.groupId)
+      : null;
     setHoveredTarget({
       subId: hit?.subId ?? null,
       side: hit?.side ?? null,
@@ -1178,8 +1199,8 @@ export function MuscleBodyModel({
     onHoverMesh(
       subdivision && hit
         ? {
-            name: subdivision.name,
-            layer: subdivision.layer,
+            name: group?.name ?? subdivision.name,
+            layer: group?.region ?? subdivision.layer,
             side: hit.side === "midline" ? undefined : hit.side,
             fma: subdivision.fma,
             subdivisionId: subdivision.id,

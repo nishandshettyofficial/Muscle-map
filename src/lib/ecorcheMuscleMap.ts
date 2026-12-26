@@ -1,52 +1,74 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.js";
-import { findSubdivisionByMeshName } from "@/data/anatomyManifest";
+import {
+  ANATOMY_MANIFEST,
+  findSubdivisionById,
+  findSubdivisionByMeshName,
+} from "@/data/anatomyManifest";
 
 const ECORCHE_PATH = "/models/ecorche.meshopt.glb";
 
 export type MuscleSide = "left" | "right" | "midline";
 
 export interface RaycastMuscleHit {
+  groupId: string;
   subdivisionId: string;
   side: MuscleSide;
   name: string;
 }
 
 export interface EcorcheAtlas {
-  /** Key per welded vertex: "${subId}:${side}" ("" if non-muscle / shorts). */
+  /** Key per welded vertex: "${groupId}:${side}" ("" if non-muscle / shorts). */
   vertexTarget: string[];
-  /** Deep muscle masks per "${subId}:${side}" (precomputed 0..1 per welded vertex). */
-  deepMasks: Map<string, Float32Array>;
   /** Raycasts a local-space ray against the aligned superficial Écorché meshes. */
-  raycastLocal: (origin: THREE.Vector3, direction: THREE.Vector3) => RaycastMuscleHit | null;
-  /** Builds a smooth 0..1 mask per welded vertex for a subdivision and optional side. */
-  getMask: (subdivisionId: string | null, side?: MuscleSide | null) => Float32Array;
+  raycastLocal: (
+    origin: THREE.Vector3,
+    direction: THREE.Vector3
+  ) => RaycastMuscleHit | null;
+  /** Builds a smooth 0..1 mask per welded vertex for a group/subdivision and optional side. */
+  getMask: (
+    subdivisionOrGroupId: string | null,
+    side?: MuscleSide | null
+  ) => Float32Array;
 }
 
 interface MusclePoint {
   x: number;
   y: number;
   z: number;
-  targetKey: string;
+  groupId: string;
   subId: string;
   side: MuscleSide;
 }
 
 interface AlignedEcorcheData {
   superficialPoints: MusclePoint[];
-  deepByKey: Map<string, MusclePoint[]>;
   superficialMeshes: Array<{
     geometry: THREE.BufferGeometry;
+    groupId: string;
     subId: string;
     side: MuscleSide;
     name: string;
-    layer: string;
   }>;
 }
 
 let cachedDataPromise: Promise<AlignedEcorcheData | null> | null = null;
 let cachedAtlasPromise: Promise<EcorcheAtlas | null> | null = null;
+
+export function resolveGroupId(
+  subdivisionOrGroupId: string | null
+): string | null {
+  if (!subdivisionOrGroupId) return null;
+  const sub = findSubdivisionById(subdivisionOrGroupId);
+  return sub ? sub.groupId : subdivisionOrGroupId;
+}
+
+function firstSubdivisionForGroup(groupId: string): string | null {
+  return (
+    ANATOMY_MANIFEST.find((g) => g.id === groupId)?.subdivisions[0]?.id ?? null
+  );
+}
 
 function hashCell(cx: number, cy: number, cz: number): number {
   return ((cx * 73856093) ^ (cy * 19349663) ^ (cz * 83492791)) | 0;
@@ -60,10 +82,6 @@ function inferSide(rawName: string, userSide?: string): MuscleSide {
   return "midline";
 }
 
-/**
- * Transforms an Écorché vertex from raw Écorché world space into unit-height
- * space aligned to the muscular bodybuilder's proportions and A-pose.
- */
 function transformEcorchePoint(
   wp: THREE.Vector3,
   midX: number,
@@ -83,14 +101,12 @@ function transformEcorchePoint(
   const rawZ = (wp.z - midZ) / spanY;
   const z = rawZ > 0.01 ? rawZ * 1.18 : rawZ * 1.08;
 
-  // Scale torso/chest width so Écorché muscles reach the full muscular bodybuilder silhouette
   const absX = Math.abs(x);
   if (absX < 0.145) {
     const chestBoost = y > 0.68 && y < 0.82 ? 1.26 : 1.16;
     x *= chestBoost;
   }
 
-  // Rotate Écorché arms outward (+0.21 rad) around shoulder (0.105, 0.805)
   const side = Math.sign(x);
   const shX = 0.105;
   const shY = 0.805;
@@ -129,8 +145,8 @@ function loadEcorcheData(): Promise<AlignedEcorcheData | null> {
             const midZ = (box.min.z + box.max.z) * 0.5;
 
             const superficialPoints: MusclePoint[] = [];
-            const deepByKey = new Map<string, MusclePoint[]>();
-            const superficialMeshes: AlignedEcorcheData["superficialMeshes"] = [];
+            const superficialMeshes: AlignedEcorcheData["superficialMeshes"] =
+              [];
             const v = new THREE.Vector3();
 
             root.traverse((child) => {
@@ -140,45 +156,43 @@ function loadEcorcheData(): Promise<AlignedEcorcheData | null> {
                 (mesh.userData?.name as string | undefined) ||
                 mesh.name.replace(/_/g, " ");
               const sub = findSubdivisionByMeshName(rawName);
-              if (!sub || sub.groupId === "glutes") return;
+              if (!sub || sub.groupId === "glutes" || sub.layer === "deep") {
+                return;
+              }
 
               const side = inferSide(
                 rawName,
                 mesh.userData?.side as string | undefined
               );
-              const targetKey = `${sub.id}:${side}`;
               const pos = mesh.geometry.getAttribute("position");
               if (!pos) return;
 
-              // Build aligned geometry in unit-height space for direct mesh raycasting
-              if (sub.layer !== "deep") {
-                const clonedGeo = mesh.geometry.clone();
-                const cPos = clonedGeo.getAttribute(
-                  "position"
-                ) as THREE.BufferAttribute;
-                for (let i = 0; i < cPos.count; i++) {
-                  v.fromBufferAttribute(cPos, i);
-                  mesh.localToWorld(v);
-                  const [ux, uy, uz] = transformEcorchePoint(
-                    v,
-                    midX,
-                    box.min.y,
-                    midZ,
-                    spanY
-                  );
-                  cPos.setXYZ(i, ux, uy, uz);
-                }
-                cPos.needsUpdate = true;
-                clonedGeo.computeBoundingBox();
-                clonedGeo.computeBoundingSphere();
-                superficialMeshes.push({
-                  geometry: clonedGeo,
-                  subId: sub.id,
-                  side,
-                  name: sub.name,
-                  layer: sub.layer,
-                });
+              const clonedGeo = mesh.geometry.clone();
+              const cPos = clonedGeo.getAttribute(
+                "position"
+              ) as THREE.BufferAttribute;
+              for (let i = 0; i < cPos.count; i++) {
+                v.fromBufferAttribute(cPos, i);
+                mesh.localToWorld(v);
+                const [ux, uy, uz] = transformEcorchePoint(
+                  v,
+                  midX,
+                  box.min.y,
+                  midZ,
+                  spanY
+                );
+                cPos.setXYZ(i, ux, uy, uz);
               }
+              cPos.needsUpdate = true;
+              clonedGeo.computeBoundingBox();
+              clonedGeo.computeBoundingSphere();
+              superficialMeshes.push({
+                geometry: clonedGeo,
+                groupId: sub.groupId,
+                subId: sub.id,
+                side,
+                name: sub.name,
+              });
 
               const stride = pos.count > 2000 ? 3 : 1;
               for (let i = 0; i < pos.count; i += stride) {
@@ -191,29 +205,18 @@ function loadEcorcheData(): Promise<AlignedEcorcheData | null> {
                   midZ,
                   spanY
                 );
-
-                const pt: MusclePoint = {
+                superficialPoints.push({
                   x,
                   y,
                   z,
-                  targetKey,
+                  groupId: sub.groupId,
                   subId: sub.id,
                   side,
-                };
-                if (sub.layer === "deep") {
-                  let list = deepByKey.get(targetKey);
-                  if (!list) {
-                    list = [];
-                    deepByKey.set(targetKey, list);
-                  }
-                  list.push(pt);
-                } else {
-                  superficialPoints.push(pt);
-                }
+                });
               }
             });
 
-            resolve({ superficialPoints, deepByKey, superficialMeshes });
+            resolve({ superficialPoints, superficialMeshes });
           },
           undefined,
           () => resolve(null)
@@ -251,7 +254,7 @@ function findNearestPoint(
   grid: Map<number, number[]>,
   cellSize: number,
   maxDistSq: number
-): { targetKey: string; subId: string; side: MuscleSide; distSq: number } | null {
+): MusclePoint | null {
   const cx = Math.floor(x / cellSize);
   const cy = Math.floor(y / cellSize);
   const cz = Math.floor(z / cellSize);
@@ -278,14 +281,7 @@ function findNearestPoint(
     }
   }
 
-  return best
-    ? {
-        targetKey: best.targetKey,
-        subId: best.subId,
-        side: best.side,
-        distSq: bestDistSq,
-      }
-    : null;
+  return best;
 }
 
 function smoothMask(
@@ -316,13 +312,21 @@ function smoothMask(
 export async function buildEcorcheAtlasForBody(
   weldedPos: Float32Array,
   weldedNorm: Float32Array,
+  weldedCavity: Float32Array,
   adjacency: Int32Array[],
   bounds: THREE.Box3
 ): Promise<EcorcheAtlas | null> {
   if (!cachedAtlasPromise) {
     cachedAtlasPromise = loadEcorcheData().then((data) => {
       if (!data) return null;
-      return buildAtlasFromData(data, weldedPos, weldedNorm, adjacency, bounds);
+      return buildAtlasFromData(
+        data,
+        weldedPos,
+        weldedNorm,
+        weldedCavity,
+        adjacency,
+        bounds
+      );
     });
   }
   return cachedAtlasPromise;
@@ -332,6 +336,7 @@ function buildAtlasFromData(
   data: AlignedEcorcheData,
   weldedPos: Float32Array,
   weldedNorm: Float32Array,
+  weldedCavity: Float32Array,
   adjacency: Int32Array[],
   bounds: THREE.Box3
 ): EcorcheAtlas {
@@ -349,7 +354,7 @@ function buildAtlasFromData(
   const dummyMat = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
   const meshMeta = new Map<
     THREE.Object3D,
-    { subId: string; side: MuscleSide; name: string }
+    { groupId: string; subId: string; side: MuscleSide; name: string }
   >();
   for (const item of data.superficialMeshes) {
     const m = new THREE.Mesh(item.geometry, dummyMat);
@@ -357,9 +362,233 @@ function buildAtlasFromData(
     m.scale.set(spanY, spanY, spanY);
     m.updateMatrixWorld(true);
     raycastGroup.add(m);
-    meshMeta.set(m, { subId: item.subId, side: item.side, name: item.name });
+    meshMeta.set(m, {
+      groupId: item.groupId,
+      subId: item.subId,
+      side: item.side,
+      name: item.name,
+    });
   }
   raycastGroup.updateMatrixWorld(true);
+
+  const weldedCount = adjacency.length;
+  const selectable = new Uint8Array(weldedCount);
+  const vertexTarget = new Array<string>(weldedCount).fill("");
+
+  // Identify all valid muscle-surface vertices (excluding head, hands/wrists, feet, shorts/glutes)
+  for (let i = 0; i < weldedCount; i++) {
+    const o = i * 3;
+    const wx = weldedPos[o];
+    const wy = weldedPos[o + 1];
+    const wz = weldedPos[o + 2];
+    const uy = (wy - bounds.min.y) / spanY;
+    const bx = Math.abs(wx) / halfWidth;
+    const bz = wz / halfDepth;
+
+    if (uy > 0.850 || uy < 0.055) continue;
+    if (uy < 0.542 && bx >= 0.45) continue;
+    const shortsTop = 0.560 - bx * 0.004 + (bz < -0.10 ? 0.016 : 0);
+    const shortsBottom = 0.408 + bx * 0.003;
+    if (uy >= shortsBottom - 0.006 && uy <= shortsTop + 0.005 && bx < 0.48) {
+      continue;
+    }
+    selectable[i] = 1;
+  }
+
+  // Seed high-confidence muscle belly interiors (away from cuttings where cavity > 0.53)
+  // using the aligned Écorché muscles, then grow along welded mesh stopping at sculpted cuttings!
+  const cellSize = 0.055;
+  const supGrid = buildSpatialGrid(data.superficialPoints, cellSize);
+  const maxDistSq = 0.095 * 0.095;
+
+  const targetKeys: string[] = [""];
+  const keyToInt = new Map<string, number>();
+  const label = new Int32Array(weldedCount);
+  const dist = new Float32Array(weldedCount).fill(Infinity);
+
+  // Min-heap for cavity-weighted Dijkstra watershed
+  const heapVert: number[] = [];
+  const heapCost: number[] = [];
+  const pushHeap = (v: number, c: number) => {
+    heapVert.push(v);
+    heapCost.push(c);
+    let idx = heapVert.length - 1;
+    while (idx > 0) {
+      const parent = (idx - 1) >> 1;
+      if (heapCost[parent] <= heapCost[idx]) break;
+      const tv = heapVert[parent];
+      const tc = heapCost[parent];
+      heapVert[parent] = heapVert[idx];
+      heapCost[parent] = heapCost[idx];
+      heapVert[idx] = tv;
+      heapCost[idx] = tc;
+      idx = parent;
+    }
+  };
+  const popHeap = (): [number, number] => {
+    const v = heapVert[0];
+    const c = heapCost[0];
+    const lastV = heapVert.pop()!;
+    const lastC = heapCost.pop()!;
+    if (heapVert.length > 0) {
+      heapVert[0] = lastV;
+      heapCost[0] = lastC;
+      let idx = 0;
+      const n = heapVert.length;
+      while (true) {
+        let sm = idx;
+        const l = idx * 2 + 1;
+        const r = l + 1;
+        if (l < n && heapCost[l] < heapCost[sm]) sm = l;
+        if (r < n && heapCost[r] < heapCost[sm]) sm = r;
+        if (sm === idx) break;
+        const tv = heapVert[idx];
+        const tc = heapCost[idx];
+        heapVert[idx] = heapVert[sm];
+        heapCost[idx] = heapCost[sm];
+        heapVert[sm] = tv;
+        heapCost[sm] = tc;
+        idx = sm;
+      }
+    }
+    return [v, c];
+  };
+
+  for (let i = 0; i < weldedCount; i++) {
+    if (!selectable[i]) continue;
+    // Only seed on smooth muscle belly interiors, NOT inside sculpted cuttings/grooves
+    if (weldedCavity[i] > 0.53) continue;
+
+    const o = i * 3;
+    const wx = weldedPos[o];
+    const wy = weldedPos[o + 1];
+    const wz = weldedPos[o + 2];
+    const ux = (wx - midX) / spanY;
+    const uy = (wy - bounds.min.y) / spanY;
+    const uz = (wz - midZ) / spanY;
+    const bx = Math.abs(wx) / halfWidth;
+    const bz = wz / halfDepth;
+
+    // Seed strict core bellies so neighboring muscles never cross cuttings at init
+    let groupId = "";
+    const pecBottom = 0.720 + Math.pow(Math.max(0, bx - 0.07), 1.45) * 0.26;
+    const pecTop = 0.802 - bx * 0.04;
+    const pecOuter = 0.255 - Math.max(0, 0.765 - uy) * 0.22;
+
+    if (
+      bz > 0.08 &&
+      bx >= 0.018 &&
+      bx <= pecOuter &&
+      uy >= pecBottom &&
+      uy <= pecTop
+    ) {
+      groupId = "chest";
+    } else if (uy >= 0.728 && uy <= 0.820 && bx >= 0.305) {
+      groupId = "shoulders";
+    } else if (uy >= 0.688 && uy <= 0.718 && bx >= 0.42) {
+      groupId = bz > -0.10 ? "biceps" : "triceps";
+    } else if (uy >= 0.560 && uy <= 0.665 && bx >= 0.50) {
+      groupId = "forearms";
+    } else if (uy >= 0.575 && uy <= 0.700 && bx >= 0.015 && bx <= 0.24 && bz > 0.02) {
+      groupId = "core";
+    } else if (uy >= 0.585 && uy <= 0.805 && bx <= 0.31 && bz < -0.08) {
+      groupId = "back";
+    } else if (uy >= 0.305 && uy <= 0.395 && bx < 0.32 && bz > 0.06) {
+      groupId = "quads";
+    } else if (uy >= 0.305 && uy <= 0.395 && bx < 0.32 && bz < -0.06) {
+      groupId = "hamstrings";
+    } else if (uy >= 0.085 && uy <= 0.255 && bx < 0.26) {
+      groupId = bz < 0.0 ? "calves" : "lower_leg";
+    } else {
+      const qx = ux - weldedNorm[o] * 0.010;
+      const qy = uy - weldedNorm[o + 1] * 0.010;
+      const qz = uz - weldedNorm[o + 2] * 0.010;
+      const hit = findNearestPoint(
+        qx,
+        qy,
+        qz,
+        data.superficialPoints,
+        supGrid,
+        cellSize,
+        maxDistSq
+      );
+      if (hit && hit.groupId !== "glutes") {
+        // Keep fallback seeds strictly within valid anatomical zones
+        if (hit.groupId === "chest" || hit.groupId === "shoulders") continue;
+        if ((hit.groupId === "biceps" || hit.groupId === "triceps") && (bx < 0.42 || uy < 0.685 || uy > 0.725)) continue;
+        if (hit.groupId === "forearms" && (uy < 0.545 || uy > 0.680)) continue;
+        if (hit.groupId === "back" && bz > -0.05) continue;
+        groupId = hit.groupId;
+      }
+    }
+
+    if (!groupId) continue;
+    const side: MuscleSide = wx >= 0 ? "left" : "right";
+    const key = `${groupId}:${side}`;
+    let lid = keyToInt.get(key);
+    if (lid === undefined) {
+      lid = targetKeys.length;
+      keyToInt.set(key, lid);
+      targetKeys.push(key);
+    }
+    label[i] = lid;
+    dist[i] = 0;
+    pushHeap(i, 0);
+  }
+
+  // Cavity-weighted Dijkstra: floods smoothly across muscle bellies and stops at sculpted cuttings
+  while (heapVert.length > 0) {
+    const [u, d] = popHeap();
+    if (d > dist[u]) continue;
+    const uLabel = label[u];
+    const uKey = targetKeys[uLabel];
+    const [uGroup, uSide] = uKey.split(":");
+    const nb = adjacency[u];
+    const uo = u * 3;
+    const ux = weldedPos[uo];
+    const uy = weldedPos[uo + 1];
+    const uz = weldedPos[uo + 2];
+
+    for (let j = 0; j < nb.length; j++) {
+      const v = nb[j];
+      if (!selectable[v]) continue;
+
+      const vo = v * 3;
+      const vx = weldedPos[vo];
+      const vy = weldedPos[vo + 1];
+      const vz = weldedPos[vo + 2];
+      const vSide = vx >= 0 ? "left" : "right";
+      // Prevent left & right muscles from crossing the anatomical midline
+      if (vSide !== uSide && Math.abs(vx) > halfWidth * 0.015) continue;
+
+      // Hard anatomical guardrails for elbow/wrist/armpit so limbs never bleed
+      const vUy = (vy - bounds.min.y) / spanY;
+      const vBx = Math.abs(vx) / halfWidth;
+      if (uGroup === "forearms" && (vUy < 0.542 || vUy > 0.688)) continue;
+      if ((uGroup === "biceps" || uGroup === "triceps") && (vUy < 0.678 || vUy > 0.745 || vBx < 0.39)) {
+        continue;
+      }
+      if (uGroup === "chest" && vUy < 0.708) continue;
+
+      const edgeLen = Math.hypot(vx - ux, vy - uy, vz - uz);
+      // Heavy penalty when crossing a sculpted muscle cutting (weldedCavity > 0.50)
+      const groove = Math.max(0, weldedCavity[v] - 0.50);
+      const penalty = 1.0 + 48.0 * groove * groove;
+      const nd = d + edgeLen * penalty;
+
+      if (nd < dist[v]) {
+        dist[v] = nd;
+        label[v] = uLabel;
+        pushHeap(v, nd);
+      }
+    }
+  }
+
+  for (let i = 0; i < weldedCount; i++) {
+    if (label[i] > 0) {
+      vertexTarget[i] = targetKeys[label[i]];
+    }
+  }
 
   const raycaster = new THREE.Raycaster();
   const raycastLocal = (
@@ -370,8 +599,7 @@ function buildAtlasFromData(
     const bx = Math.abs(origin.x) / halfWidth;
     const bz = origin.z / halfDepth;
 
-    // Exclude head, feet, hands, wrists, and shorts/private/glutes regions
-    if (ny > 0.855 || ny < 0.048) return null;
+    if (ny > 0.850 || ny < 0.055) return null;
     if (ny < 0.542 && bx >= 0.45) return null;
     const shortsTop = 0.560 - bx * 0.004 + (bz < -0.10 ? 0.016 : 0);
     const shortsBottom = 0.408 + bx * 0.003;
@@ -388,204 +616,38 @@ function buildAtlasFromData(
     for (const h of hits) {
       const meta = meshMeta.get(h.object);
       if (!meta) continue;
-      // Keep pectoral costal slips off abs & keep biceps proximal tendon off delts
-      if (meta.subId === "rectus_abdominis" && ny > 0.715 && bz > 0.01) continue;
-      if (meta.subId.startsWith("biceps_") && (ny > 0.728 || ny < 0.682 || bx < 0.40)) {
+      if (meta.groupId === "core" && ny > 0.715 && bz > 0.01) continue;
+      if (meta.groupId === "biceps" && (ny > 0.728 || ny < 0.680 || bx < 0.39)) {
         continue;
       }
-      if (meta.subId === "pec_major_abdominal" && ny < 0.710) continue;
+      const repSub = firstSubdivisionForGroup(meta.groupId) ?? meta.subId;
+      const groupInfo = ANATOMY_MANIFEST.find((g) => g.id === meta.groupId);
       return {
-        subdivisionId: meta.subId,
+        groupId: meta.groupId,
+        subdivisionId: repSub,
         side: meta.side,
-        name: meta.name,
+        name: groupInfo?.name ?? meta.name,
       };
     }
     return null;
   };
 
-  // Map every welded human-body vertex to its anatomical (subId, side) from Écorché
-  const cellSize = 0.055;
-  const supGrid = buildSpatialGrid(data.superficialPoints, cellSize);
-  const weldedCount = adjacency.length;
-  const vertexTarget = new Array<string>(weldedCount).fill("");
-  const maxDistSq = 0.095 * 0.095;
-
-  for (let i = 0; i < weldedCount; i++) {
-    const o = i * 3;
-    const wx = weldedPos[o];
-    const wy = weldedPos[o + 1];
-    const wz = weldedPos[o + 2];
-
-    const ux = (wx - midX) / spanY;
-    const uy = (wy - bounds.min.y) / spanY;
-    const uz = (wz - midZ) / spanY;
-
-    const bx = Math.abs(wx) / halfWidth;
-    const bz = wz / halfDepth;
-
-    // Exclude head, feet, hands/wrists, and compression shorts (private areas & glutes)
-    if (uy > 0.855 || uy < 0.048) continue;
-    if (uy < 0.542 && bx >= 0.45) continue;
-    const shortsTop = 0.560 - bx * 0.004 + (bz < -0.10 ? 0.016 : 0);
-    const shortsBottom = 0.408 + bx * 0.003;
-    if (uy >= shortsBottom - 0.006 && uy <= shortsTop + 0.005 && bx < 0.48) {
-      continue;
-    }
-
-    const qx = ux - weldedNorm[o] * 0.010;
-    const qy = uy - weldedNorm[o + 1] * 0.010;
-    const qz = uz - weldedNorm[o + 2] * 0.010;
-
-    const hit = findNearestPoint(
-      qx,
-      qy,
-      qz,
-      data.superficialPoints,
-      supGrid,
-      cellSize,
-      maxDistSq
-    );
-    if (!hit) continue;
-
-    let subId = hit.subId;
-    // Enforce clean anatomical separation (no drips onto abs, no armpit slivers, no hand bleed)
-    const pecBottom = 0.715 + Math.pow(Math.max(0, bx - 0.07), 1.45) * 0.30;
-    if (subId.startsWith("pec_major_") && uy < pecBottom && bz > 0.01) {
-      subId = "rectus_abdominis";
-    }
-    if (subId === "rectus_abdominis" && uy > 0.718 && bz > 0.01) {
-      subId = "pec_major_abdominal";
-    }
-    if (
-      subId === "external_oblique" &&
-      Math.abs(ux) < 0.058 &&
-      uy >= 0.555 &&
-      uy <= 0.715 &&
-      bz > 0.01
-    ) {
-      subId = "rectus_abdominis";
-    }
-    if ((subId.startsWith("biceps_") || subId === "brachialis") && (uy > 0.728 || bx < 0.40)) {
-      if (uy > 0.728) subId = bz > 0.02 ? "deltoid_anterior" : "deltoid_lateral";
-      else continue;
-    }
-    if ((subId.startsWith("biceps_") || subId.startsWith("triceps_")) && uy < 0.682) {
-      subId = subId.startsWith("biceps_") ? "brachioradialis" : "forearm_extensors";
-    }
-
-    // Preserve anatomical left/right side
-    const side: MuscleSide =
-      hit.side !== "midline" ? hit.side : wx >= 0 ? "left" : "right";
-    vertexTarget[i] = `${subId}:${side}`;
-  }
-
-  // 3-pass majority-vote cleanup across welded neighbors for crisp organic borders
-  const counts = new Map<string, number>();
-  for (let pass = 0; pass < 3; pass++) {
-    const next = vertexTarget.slice();
-    for (let i = 0; i < weldedCount; i++) {
-      const cur = vertexTarget[i];
-      const nb = adjacency[i];
-      if (!cur || nb.length === 0) continue;
-      counts.clear();
-      let sameCount = 0;
-      for (let j = 0; j < nb.length; j++) {
-        const nid = vertexTarget[nb[j]];
-        if (!nid) continue;
-        if (nid === cur) sameCount++;
-        counts.set(nid, (counts.get(nid) ?? 0) + 1);
-      }
-      let bestKey = cur;
-      let bestCnt = sameCount;
-      for (const [nid, cnt] of counts.entries()) {
-        if (cnt > bestCnt) {
-          bestCnt = cnt;
-          bestKey = nid;
-        }
-      }
-      if (bestKey !== cur && bestCnt >= 3) {
-        next[i] = bestKey;
-      }
-    }
-    for (let i = 0; i < weldedCount; i++) {
-      vertexTarget[i] = next[i];
-    }
-  }
-
-  // Precompute deep muscle projections (per subdivision & side)
-  const deepMasks = new Map<string, Float32Array>();
-  for (const [targetKey, pts] of data.deepByKey.entries()) {
-    const deepGrid = buildSpatialGrid(pts, cellSize);
-    const raw = new Float32Array(weldedCount);
-    const deepMaxDistSq = 0.068 * 0.068;
-    for (let i = 0; i < weldedCount; i++) {
-      const o = i * 3;
-      const wx = weldedPos[o];
-      const wy = weldedPos[o + 1];
-      const wz = weldedPos[o + 2];
-      const ux = (wx - midX) / spanY;
-      const uy = (wy - bounds.min.y) / spanY;
-      const uz = (wz - midZ) / spanY;
-      const bx = Math.abs(wx) / halfWidth;
-      const bz = wz / halfDepth;
-      if (uy > 0.85 || uy < 0.05) continue;
-      const shortsTop = 0.560 - bx * 0.004 + (bz < -0.10 ? 0.016 : 0);
-      const shortsBottom = 0.408 + bx * 0.003;
-      if (uy >= shortsBottom - 0.006 && uy <= shortsTop + 0.005 && bx < 0.48) {
-        continue;
-      }
-
-      const hit = findNearestPoint(
-        ux,
-        uy,
-        uz,
-        pts,
-        deepGrid,
-        cellSize,
-        deepMaxDistSq
-      );
-      if (hit) {
-        const d = Math.sqrt(hit.distSq);
-        raw[i] = 1 - THREE.MathUtils.smoothstep(d, 0.032, 0.068);
-      }
-    }
-    deepMasks.set(targetKey, smoothMask(raw, adjacency, 2));
-  }
-
   const maskCache = new Map<string, Float32Array>();
   const zeroMask = new Float32Array(weldedCount);
 
   const getMask = (
-    subdivisionId: string | null,
+    subdivisionOrGroupId: string | null,
     side: MuscleSide | null = null
   ): Float32Array => {
-    if (!subdivisionId) return zeroMask;
-    const cacheKey = `${subdivisionId}:${side ?? "both"}`;
+    const groupId = resolveGroupId(subdivisionOrGroupId);
+    if (!groupId || groupId === "glutes") return zeroMask;
+    const cacheKey = `${groupId}:${side ?? "both"}`;
     const cached = maskCache.get(cacheKey);
     if (cached) return cached;
 
-    if (side) {
-      const deep = deepMasks.get(`${subdivisionId}:${side}`);
-      if (deep) {
-        maskCache.set(cacheKey, deep);
-        return deep;
-      }
-    } else {
-      const dl = deepMasks.get(`${subdivisionId}:left`);
-      const dr = deepMasks.get(`${subdivisionId}:right`);
-      if (dl || dr) {
-        const combined = new Float32Array(weldedCount);
-        for (let i = 0; i < weldedCount; i++) {
-          combined[i] = Math.max(dl ? dl[i] : 0, dr ? dr[i] : 0);
-        }
-        maskCache.set(cacheKey, combined);
-        return combined;
-      }
-    }
-
     const raw = new Float32Array(weldedCount);
-    const prefix = `${subdivisionId}:`;
-    const exact = side ? `${subdivisionId}:${side}` : null;
+    const prefix = `${groupId}:`;
+    const exact = side && side !== "midline" ? `${groupId}:${side}` : null;
     for (let i = 0; i < weldedCount; i++) {
       const t = vertexTarget[i];
       if (!t) continue;
@@ -593,14 +655,13 @@ function buildAtlasFromData(
         raw[i] = 1;
       }
     }
-    const smoothed = smoothMask(raw, adjacency, 2);
+    const smoothed = smoothMask(raw, adjacency, 1);
     maskCache.set(cacheKey, smoothed);
     return smoothed;
   };
 
   return {
     vertexTarget,
-    deepMasks,
     raycastLocal,
     getMask,
   };
